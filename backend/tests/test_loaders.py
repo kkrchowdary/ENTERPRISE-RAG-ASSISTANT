@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from langchain_core.document_loaders import BaseLoader
@@ -64,6 +65,66 @@ def test_recursive_langchain_loader_handles_nested_empty_and_missing(tmp_path):
     assert {doc.metadata["source"] for doc in documents} == {
         str(tmp_path / "root.txt"), str(nested / "child.txt"),
     }
+
+
+@pytest.mark.parametrize("use_directory", [False, True])
+def test_chunk_preview_loads_and_splits_with_metadata(tmp_path, monkeypatch, capsys, use_directory):
+    monkeypatch.setenv("DOCUMENTS_DIR", str(tmp_path))
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    from transformers import PreTrainedTokenizerFast
+    from app.rag import chunking
+
+    tokenizer = Tokenizer(models.WordLevel({"[UNK]": 0, "word": 1}, unk_token="[UNK]"))
+    tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+    tokenizer = PreTrainedTokenizerFast(tokenizer_object=tokenizer, unk_token="[UNK]")
+    monkeypatch.setattr(chunking.AutoTokenizer, "from_pretrained", lambda name: tokenizer)
+    monkeypatch.setattr(chunking, "get_settings", lambda: SimpleNamespace(embeddings_model="test"))
+    document = tmp_path / "notes.txt"
+    document.write_text(" ".join(["word"] * 1500))
+    monkeypatch.setattr(sys, "argv", ["chunking", str(tmp_path if use_directory else document)])
+    chunking.get_splitter.cache_clear()
+    try:
+        chunking.main()
+    finally:
+        chunking.get_splitter.cache_clear()
+    output = capsys.readouterr().out
+    assert "Loaded documents: 1" in output
+    assert "Total chunks: 2" in output
+    assert "--- Chunk 2 ---" in output
+    assert output.count(f"'source': {str(document)!r}") == 3
+    assert output.count("'file_name': 'notes.txt'") == 3
+    assert output.count("'file_chunk_count': 2") == 3
+    assert "word word word" in output
+
+
+def test_chunk_preview_counts_chunks_across_rows_of_same_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DOCUMENTS_DIR", str(tmp_path))
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
+    from app.rag import chunking
+
+    document = tmp_path / "rows.csv"
+    document.write_text("name\nAlice\nBob\n")
+    monkeypatch.setattr(chunking, "get_splitter", lambda: RecursiveCharacterTextSplitter())
+    monkeypatch.setattr(sys, "argv", ["chunking", str(document)])
+    chunking.main()
+    output = capsys.readouterr().out
+    assert "Loaded documents: 2" in output
+    assert "Total chunks: 2" in output
+    assert output.count("'file_chunk_count': 2") == 4
+    assert "'row': 0" in output and "'row': 1" in output
+
+
+def test_chunk_preview_empty_directory_skips_splitter(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DOCUMENTS_DIR", str(tmp_path))
+    from app.rag import chunking
+
+    def fail_if_called():
+        raise AssertionError("The splitter should not be loaded for an empty directory")
+
+    monkeypatch.setattr(chunking, "get_splitter", fail_if_called)
+    monkeypatch.setattr(sys, "argv", ["chunking", str(tmp_path)])
+    chunking.main()
+    assert "No documents found; no chunks to display." in capsys.readouterr().out
 
 
 def test_standalone_loader_finds_backend_documents_without_overwriting(tmp_path):

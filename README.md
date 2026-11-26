@@ -56,6 +56,16 @@ The output JSON is written in the current directory; an existing
 The output contains extracted document text. No output file is created when
 there is no extractable text.
 
+To preview loading and splitting together, run `python -m app.rag.chunking`
+from `backend`. It loads `DOCUMENTS_DIR`, then prints document metadata and
+the full text and metadata of each chunk without writing an output file. The
+preview adds the file path, file name, and chunk count per file; it does not
+change the metadata used by ingestion. To
+inspect a specific file or directory, pass its path as an argument, for example
+`python -m app.rag.chunking data/documents`. This output can contain sensitive
+document contents. The configured embedding model's tokenizer must be cached
+or downloadable on first use.
+
 For each document-search tool call, retrieval takes up to 20 pgvector cosine
 neighbors and up to 20 BM25 keyword matches. Reciprocal-rank fusion combines
 them (rank constant 60), keeps at most 20 candidates, and the cross-encoder
@@ -83,6 +93,20 @@ over large-corpus performance.
 ## API
 
 API documentation is available at `http://localhost:8000/docs`.
+
+## Frontend
+
+From `frontend`, install dependencies and start the development server:
+
+```powershell
+npm install
+npm run dev
+```
+
+The frontend expects the backend at `http://127.0.0.1:8000`; Vite proxies `/api`
+requests to it. Build the production assets with `npm run build`, or run the
+frontend checks with `npm test`. The source list is held in browser memory for
+the current session because the API does not expose a document-list endpoint.
 
 ```powershell
 curl.exe -F "file=@example.pdf" http://localhost:8000/documents
