@@ -3,3 +3,4 @@
 __pycache__/
 loaded_documents.json
 loaded_documents-*.json
+backend/chunks_preview.json

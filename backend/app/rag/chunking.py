@@ -1,4 +1,5 @@
 import argparse
+import io
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
@@ -22,8 +23,12 @@ def get_splitter() -> RecursiveCharacterTextSplitter:
 def main() -> None:
     from app.rag.loaders import LoaderOrchestrator
 
-    parser = argparse.ArgumentParser(description="Preview loaded documents and their chunks.")
-    parser.add_argument("path", nargs="?", help="File or directory to load (default: DOCUMENTS_DIR)")
+    parser = argparse.ArgumentParser(
+        description="Preview loaded documents and their chunks."
+    )
+    parser.add_argument(
+        "path", nargs="?", help="File or directory to load (default: DOCUMENTS_DIR)"
+    )
     args = parser.parse_args()
 
     if args.path:
@@ -72,5 +77,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(errors="backslashreplace")
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
     main()
