@@ -51,6 +51,8 @@ async def initialize_database() -> None:
             "ALTER TABLE rag_chunk_v2 ADD COLUMN IF NOT EXISTS chunk_index INTEGER",
             "ALTER TABLE rag_chunk_v2 ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64)",
             "ALTER TABLE rag_chunk_v2 ADD COLUMN IF NOT EXISTS chunk_type VARCHAR",
+            "CREATE INDEX IF NOT EXISTS ix_rag_chunk_v2_embedding_hnsw "
+            "ON rag_chunk_v2 USING hnsw (embedding vector_cosine_ops)",
         ):
             await connection.execute(text(statement))
         for table in ("rag_chunk_v2", "rag_document_metadata"):

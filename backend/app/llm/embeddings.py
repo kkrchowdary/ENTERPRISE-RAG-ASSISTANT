@@ -38,3 +38,35 @@ def validate_embedding_inputs(
                 f"at most {max_tokens} including special tokens. Reduce chunk_size in "
                 "app/rag/chunking.py and re-upload the document."
             )
+
+
+if __name__ == "__main__":
+    # Preview: load -> chunk -> embed, then save everything to loaded_documents.json
+    import json
+    from pathlib import Path
+
+    from app.rag.chunking import get_splitter
+    from app.rag.loaders import LoaderOrchestrator
+
+    backend_dir = Path(__file__).resolve().parents[2]
+    folder = get_settings().documents_dir
+    folder = (folder if folder.is_absolute() else backend_dir / folder).resolve()
+    print(f"Reading documents from: {folder}")
+
+    result = []
+    for doc in LoaderOrchestrator().load_directory(str(folder)):
+        chunks = get_splitter().split_documents([doc])
+        validate_embedding_inputs(get_embeddings(), chunks)
+        vectors = get_embeddings().embed_documents([c.page_content for c in chunks])
+        result.append({
+            "metadata": doc.metadata,
+            "page_content": doc.page_content,
+            "chunks": [
+                {"chunk_index": i, "text": c.page_content, "embedding_dimensions": len(v), "embedding": v}
+                for i, (c, v) in enumerate(zip(chunks, vectors))
+            ],
+        })
+
+    output = Path("loaded_documents.json")
+    output.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"{len(result)} documents, {sum(len(r['chunks']) for r in result)} chunks -> {output.resolve()}")

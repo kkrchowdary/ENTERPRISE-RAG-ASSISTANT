@@ -116,3 +116,43 @@ async def add_documents(
         documents, vectors, filename=filename, content=content,
         page_count=page_count, extractor=extractor,
     )
+
+
+if __name__ == "__main__":
+    # Preview: create tables/index, then load -> chunk -> embed -> store every file in DOCUMENTS_DIR
+    from sqlalchemy import func
+
+    from app.database.connection import dispose_database, initialize_database
+    from app.rag.loaders import LoaderOrchestrator
+    from app.rag.pipeline import load_chunks
+
+    async def main() -> None:
+        await initialize_database()
+        folder = get_settings().documents_dir.resolve()
+        supported = LoaderOrchestrator().loaders
+        for path in sorted(folder.rglob("*")):
+            if not path.is_file() or path.suffix.lstrip(".").lower() not in supported:
+                continue
+            content = path.read_bytes()
+            digest = hashlib.sha256(content).hexdigest()
+            async with get_session_factory()() as session:
+                seen = await session.scalar(
+                    select(DocumentMetadata.document_id)
+                    .where(DocumentMetadata.metadata_json["content_hash"].astext == digest)
+                    .limit(1)
+                )
+            if seen:
+                print(f"skip (already stored): {path.name}")
+                continue
+            chunks, pages, extractor = await asyncio.to_thread(load_chunks, path.name, content)
+            document_id = await add_documents(
+                chunks, filename=path.name, content=content, page_count=pages, extractor=extractor
+            )
+            print(f"stored {path.name}: {len(chunks)} chunks, id={document_id}")
+        async with get_session_factory()() as session:
+            documents = await session.scalar(select(func.count()).select_from(StoredDocument))
+            chunk_total = await session.scalar(select(func.count()).select_from(Chunk))
+        print(f"DB totals: {documents} documents, {chunk_total} chunks")
+        await dispose_database()
+
+    asyncio.run(main())
