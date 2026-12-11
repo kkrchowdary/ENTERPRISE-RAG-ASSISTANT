@@ -2,9 +2,8 @@ import asyncio
 import hashlib
 import logging
 import math
-import os
 from pathlib import Path
-from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+from uuid import UUID, uuid4
 
 from langchain_core.documents import Document
 from sqlalchemy import select
@@ -13,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.core.config import get_settings
 from app.core.logging import log_operation
 from app.database.connection import get_session_factory
-from app.database.models import Chunk, Collection, DocumentMetadata, Folder, StoredDocument
+from app.database.models import Chunk, Collection, StoredDocument
 from app.llm.embeddings import get_embeddings, validate_embedding_inputs
 
 logger = logging.getLogger(__name__)
@@ -68,12 +67,6 @@ async def store_documents(
                 raise ValueError("Collection uses a different embedding model; choose a new collection")
             document_id = uuid4()
             extension = Path(filename).suffix.lower()
-            folder_path = settings.documents_dir.resolve()
-            folder_id = uuid5(NAMESPACE_URL, os.path.normcase(str(folder_path)))
-            await session.execute(
-                insert(Folder).values(id=folder_id, path=str(folder_path))
-                .on_conflict_do_nothing(index_elements=[Folder.id])
-            )
             storage_path = await asyncio.to_thread(
                 save_original, settings.documents_dir, document_id, extension, content
             )
@@ -93,13 +86,13 @@ async def store_documents(
             document = StoredDocument(
                 id=document_id, collection_name=settings.collection_name, name=filename,
                 extension=extension, storage_path=storage_path, page_count=page_count,
-                size_bytes=len(content), folder_id=folder_id, embedding=document_embedding,
-                extraction_metadata=DocumentMetadata(extractor=extractor, metadata_json={
+                size_bytes=len(content), embedding=document_embedding,
+                extractor=extractor, metadata_json={
                     "content_hash": hashlib.sha256(content).hexdigest(),
                     "embedding_model": settings.embeddings_model, "chunk_count": len(chunks),
                     "name": filename, "extension": extension, "size_bytes": len(content),
                     "page_count": page_count, "extractor": extractor,
-                }),
+                },
                 chunks=chunks,
             )
             session.add(document)
@@ -137,8 +130,11 @@ if __name__ == "__main__":
             digest = hashlib.sha256(content).hexdigest()
             async with get_session_factory()() as session:
                 seen = await session.scalar(
-                    select(DocumentMetadata.document_id)
-                    .where(DocumentMetadata.metadata_json["content_hash"].astext == digest)
+                    select(StoredDocument.id)
+                    .where(
+                        StoredDocument.collection_name == get_settings().collection_name,
+                        StoredDocument.metadata_json["content_hash"].astext == digest,
+                    )
                     .limit(1)
                 )
             if seen:

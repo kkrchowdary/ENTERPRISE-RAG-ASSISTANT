@@ -49,7 +49,12 @@ def test_setup_enables_pgvector_and_upgrades_foreign_keys(monkeypatch):
     asyncio.run(database.initialize_database())
     assert any("CREATE EXTENSION IF NOT EXISTS vector" in sql for sql in connection.statements)
     assert any("ADD COLUMN IF NOT EXISTS chunk_index" in sql for sql in connection.statements)
-    assert sum("ON DELETE CASCADE" in sql for sql in connection.statements) == 2
+    assert sum("ON DELETE CASCADE" in sql for sql in connection.statements) == 1
+    assert any(
+        "CREATE INDEX IF NOT EXISTS ix_rag_chunk_v2_embedding_hnsw "
+        "ON rag_chunk_v2 USING hnsw (embedding vector_cosine_ops)" == sql
+        for sql in connection.statements
+    )
     connection = FakeConnection(installed=True, cascade="c")
     monkeypatch.setattr(database, "get_engine", lambda: connection)
     asyncio.run(database.initialize_database())

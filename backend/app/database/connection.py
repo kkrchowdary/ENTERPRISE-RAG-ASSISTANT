@@ -6,6 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
+from app.database.indexes import create_indexes
 from app.database.models import Base
 
 logger = logging.getLogger(__name__)
@@ -45,17 +46,14 @@ async def initialize_database() -> None:
                 raise RuntimeError(message) from exc
         await connection.run_sync(Base.metadata.create_all)
         for statement in (
-            "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS folder_id UUID REFERENCES rag_folder(id)",
             "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS embedding vector(384)",
-            "ALTER TABLE rag_document_metadata ADD COLUMN IF NOT EXISTS metadata_json JSONB",
             "ALTER TABLE rag_chunk_v2 ADD COLUMN IF NOT EXISTS chunk_index INTEGER",
             "ALTER TABLE rag_chunk_v2 ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64)",
             "ALTER TABLE rag_chunk_v2 ADD COLUMN IF NOT EXISTS chunk_type VARCHAR",
-            "CREATE INDEX IF NOT EXISTS ix_rag_chunk_v2_embedding_hnsw "
-            "ON rag_chunk_v2 USING hnsw (embedding vector_cosine_ops)",
         ):
             await connection.execute(text(statement))
-        for table in ("rag_chunk_v2", "rag_document_metadata"):
+        await create_indexes(connection)
+        for table in ("rag_chunk_v2",):
             constraint = f"{table}_document_id_fkey"
             action = await connection.scalar(text(
                 "SELECT CAST(confdeltype AS text) FROM pg_constraint WHERE conrelid = "

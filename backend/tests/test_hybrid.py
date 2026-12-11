@@ -23,12 +23,102 @@ import app.agents.tools as tools
 import app.main as main_module
 import app.rag.reranker as reranker
 import app.rag.retriever as retriever
+import app.rag.retriever_demo as retriever_demo
 import app.rag.vector_store as vector_store
 from app.core.config import get_settings
 from app.database.connection import dispose_database, get_engine, get_session_factory, initialize_database
-from app.database.models import Chunk, Collection, DocumentMetadata, Folder, StoredDocument
+from app.database.models import Base, Chunk, Collection, StoredDocument
 from app.llm.embeddings import EmbeddingInputTooLong
 from app.main import app
+
+
+@pytest.mark.parametrize("has_documents", [True, False])
+def test_retriever_demo_prints_chunks_and_answer(monkeypatch, capsys, has_documents):
+    for key, value in {
+        "EMBEDDINGS_MODEL": "embedding-model", "COLLECTION_NAME": "collection",
+        "OLLAMA_CHAT_MODEL": "chat-model", "OLLAMA_BASE_URL": "http://localhost:11434",
+        "DATABASE_URL": "postgresql+asyncpg://localhost/rag",
+    }.items():
+        monkeypatch.setenv(key, value)
+    document_id, chunk_id = uuid4(), uuid4()
+    row = {
+        "chunk_id": chunk_id, "document_id": document_id, "document_name": "sky.txt",
+        "extractor": "TextLoader", "document_metadata": '{"chunk_count": 1}',
+        "content": "The sky is blue", "chunk_metadata": '{"source": "sky.txt"}',
+        "embedding": "[1.0, 0.0]", "cosine_distance": 0.1,
+    }
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+
+        def scalar_one_or_none(self):
+            return self.value
+
+        def scalars(self):
+            return self
+
+        def mappings(self):
+            return self
+
+        def all(self):
+            return self.value
+
+    class Connection:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def execute(self, statement, params=None):
+            sql = str(statement)
+            if "rag_collection" in sql:
+                return Result("embedding-model")
+            if "pg_index" in sql:
+                return Result(True)
+            assert params["collection"] == "collection"
+            assert len(json.loads(params["embedding"])) == 384
+            return Result(["Index Scan"]) if sql.startswith("EXPLAIN") else Result([row] if has_documents else [])
+
+    class Engine:
+        def connect(self):
+            return Connection()
+
+        async def dispose(self):
+            pass
+
+    class Embedding:
+        def __init__(self, **kwargs):
+            assert kwargs["model_name"] == "embedding-model"
+
+        async def aembed_query(self, question):
+            assert question == "What is blue?"
+            return [1.0] + [0.0] * 383
+
+    class Chat:
+        def __init__(self, **kwargs):
+            assert kwargs["model"] == "chat-model"
+
+        async def ainvoke(self, prompt):
+            assert "The sky is blue" in prompt[-1][1]
+            return AIMessage(content="The sky.")
+
+    monkeypatch.setattr(retriever_demo, "create_async_engine", lambda url: Engine())
+    monkeypatch.setattr(retriever_demo, "HuggingFaceEmbeddings", Embedding)
+    monkeypatch.setattr(retriever_demo, "ChatOllama", Chat)
+    asyncio.run(retriever_demo.main("What is blue?"))
+    output = capsys.readouterr().out
+    assert "Embedding model: embedding-model" in output
+    assert "Question embedding (" not in output and '"embedding":' not in output
+    assert "HNSW index valid: True" in output and "Index Scan" in output
+    if has_documents:
+        assert "sky.txt" in output and "The sky is blue" in output
+        assert str(document_id) in output and '"chunk_count": 1' in output
+        assert "Answer: The sky." in output
+    else:
+        assert "Retrieved chunks (0)" in output
+        assert "Answer: No documents found" in output
 
 
 def candidate(identifier: str, text: str):
@@ -241,14 +331,14 @@ def test_ingestion_stores_vectors_and_checks_collection_model(monkeypatch, tmp_p
     stored = saved[0]
     assert stored.id == document_id and stored.name == "file.txt" and stored.extension == ".txt"
     assert stored.size_bytes == 8 and stored.page_count is None
-    assert stored.extraction_metadata.extractor == "TextLoader"
-    assert stored.extraction_metadata.metadata_json == {
+    assert stored.extractor == "TextLoader"
+    assert stored.metadata_json == {
         "content_hash": hashlib.sha256(b"original").hexdigest(),
         "embedding_model": "model", "chunk_count": 2,
         "name": "file.txt", "extension": ".txt", "size_bytes": 8, "page_count": None,
         "extractor": "TextLoader",
     }
-    assert stored.folder_id and stored.embedding == [1.5] + [0.0] * 383
+    assert stored.embedding == [1.5] + [0.0] * 383
     assert stored.chunks[0].document is stored
     assert stored.chunks[0].content == "content"
     assert stored.chunks[0].metadata_json == {
@@ -299,17 +389,15 @@ def test_oversized_chunk_is_rejected_before_embedding(monkeypatch):
 def test_document_and_chunk_schema_has_foreign_keys():
     dialect = postgresql.dialect()
     document_sql = str(CreateTable(StoredDocument.__table__).compile(dialect=dialect))
-    metadata_sql = str(CreateTable(DocumentMetadata.__table__).compile(dialect=dialect))
     chunk_sql = str(CreateTable(Chunk.__table__).compile(dialect=dialect))
+    assert set(Base.metadata.tables) == {"rag_collection", "rag_document", "rag_chunk_v2"}
     assert "FOREIGN KEY(collection_name) REFERENCES rag_collection" in document_sql
-    assert "FOREIGN KEY(folder_id) REFERENCES rag_folder" in document_sql
     assert "VECTOR(384)" in document_sql
-    assert "FOREIGN KEY(document_id) REFERENCES rag_document" in metadata_sql
     assert "FOREIGN KEY(document_id) REFERENCES rag_document" in chunk_sql
-    assert "ON DELETE CASCADE" in metadata_sql and "ON DELETE CASCADE" in chunk_sql
+    assert "ON DELETE CASCADE" in chunk_sql
     assert "VECTOR(384)" in chunk_sql and Chunk.__tablename__ == "rag_chunk_v2"
     assert "chunk_index INTEGER" in chunk_sql and "content_hash VARCHAR(64)" in chunk_sql
-    assert "metadata_json JSONB" in metadata_sql
+    assert "metadata_json JSONB" in document_sql and "extractor VARCHAR NOT NULL" in document_sql
 
 
 def test_database_failure_preserves_existing_and_saved_files(monkeypatch, tmp_path):
@@ -497,16 +585,16 @@ def test_real_postgres_roundtrip(monkeypatch, tmp_path):
             async with get_session_factory()() as session:
                 stored = await session.scalar(
                     select(StoredDocument)
-                    .options(selectinload(StoredDocument.chunks), selectinload(StoredDocument.extraction_metadata))
+                    .options(selectinload(StoredDocument.chunks))
                     .where(StoredDocument.id == document_id)
                 )
                 assert stored is not None
                 assert stored.name == "test.txt" and stored.size_bytes == len(b"The sky is blue")
-                assert stored.extraction_metadata.document_id == document_id
+                assert stored.extractor == "TextLoader"
                 assert stored.chunks[0].document_id == document_id
                 assert stored.chunks[0].id is not None
-                assert stored.folder_id and list(stored.embedding) == [1.0] + [0.0] * 383
-                assert stored.extraction_metadata.metadata_json["chunk_count"] == 1
+                assert list(stored.embedding) == [1.0] + [0.0] * 383
+                assert stored.metadata_json["chunk_count"] == 1
                 assert stored.chunks[0].chunk_index == 0
                 assert stored.chunks[0].content_hash == hashlib.sha256(b"The sky is blue").hexdigest()
                 assert (tmp_path / f"{document_id}.txt").read_bytes() == b"The sky is blue"
@@ -518,11 +606,6 @@ def test_real_postgres_roundtrip(monkeypatch, tmp_path):
                 assert await session.scalar(
                     select(Chunk.id).where(Chunk.document_id == document_id)
                 ) is None
-                assert await session.scalar(
-                    select(DocumentMetadata.document_id).where(
-                        DocumentMetadata.document_id == document_id
-                    )
-                ) is None
         finally:
             async with get_session_factory()() as session, session.begin():
                 document_ids = select(StoredDocument.id).where(
@@ -530,12 +613,8 @@ def test_real_postgres_roundtrip(monkeypatch, tmp_path):
                 )
                 await session.execute(delete(Chunk).where(Chunk.document_id.in_(document_ids)))
                 await session.execute(
-                    delete(DocumentMetadata).where(DocumentMetadata.document_id.in_(document_ids))
-                )
-                await session.execute(
                     delete(StoredDocument).where(StoredDocument.collection_name == settings.collection_name)
                 )
-                await session.execute(delete(Folder).where(Folder.path == str(tmp_path.resolve())))
                 await session.execute(delete(Collection).where(Collection.name == settings.collection_name))
             await dispose_database()
             get_engine.cache_clear()

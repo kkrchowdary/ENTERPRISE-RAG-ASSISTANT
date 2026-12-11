@@ -14,8 +14,10 @@ Use Python 3.12, a local PostgreSQL server with
 [Ollama](https://ollama.com/download). Create a PostgreSQL database named `rag`
 and give the configured database user permission to create the `vector`
 extension and tables. Alternatively, an administrator can create the extension
-first. The application creates `rag_collection`, `rag_folder`, `rag_document`,
-`rag_document_metadata`, and `rag_chunk_v2` tables on startup; database
+first. The application creates `rag_collection`, `rag_document`, and
+`rag_chunk_v2` tables on startup; document extraction metadata is stored in
+`rag_document`. This schema requires a fresh database; older schemas are not
+migrated or deleted automatically. Database
 failures prevent startup. If pgvector is unavailable, install it on the server.
 If the application user cannot enable it, an administrator must run
 `CREATE EXTENSION vector` in the database.
@@ -40,6 +42,18 @@ a small English model producing 384-dimensional vectors;
 for reranking; and [`qwen3:4b`](https://ollama.com/library/qwen3:4b), a 2.5 GB
 quantized chat model. Qwen thinking is disabled. Speed and quality depend on
 the hardware and documents.
+
+To inspect retrieval and a generated answer, first index documents using
+`python -m app.rag.vector_store`, then run from `backend`:
+
+```powershell
+python -m app.rag.retriever_demo "What is this document about?"
+python -m app.rag.retriever_demo "What skills are mentioned?"
+```
+
+The standalone demo uses vector search only and prints the text, metadata,
+query plan, and answer. PostgreSQL chooses whether to use the HNSW
+index; check the printed query plan.
 No MCP server is configured, so the backend does not enable an MCP adapter.
 Document extraction runs locally using `pdfplumber`, `docx2txt`, `xlrd`,
 Python's text/CSV support, and Unstructured's local format-specific partitioners.

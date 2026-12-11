@@ -20,14 +20,6 @@ class Collection(Base):
     documents: Mapped[list[StoredDocument]] = relationship(back_populates="collection")
 
 
-class Folder(Base):
-    __tablename__ = "rag_folder"
-
-    id: Mapped[UUID] = mapped_column(primary_key=True)
-    path: Mapped[str] = mapped_column(Text, nullable=False)
-    documents: Mapped[list[StoredDocument]] = relationship(back_populates="folder")
-
-
 class StoredDocument(Base):
     __tablename__ = "rag_document"
 
@@ -40,28 +32,13 @@ class StoredDocument(Base):
     storage_path: Mapped[str] = mapped_column(Text, nullable=False)
     page_count: Mapped[int | None] = mapped_column(Integer)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    folder_id: Mapped[UUID | None] = mapped_column(ForeignKey("rag_folder.id"))
     embedding: Mapped[list[float] | None] = mapped_column(Vector(384))
+    extractor: Mapped[str] = mapped_column(String, nullable=False)
+    metadata_json: Mapped[dict | None] = mapped_column(JSONB)
     collection: Mapped[Collection] = relationship(back_populates="documents")
-    folder: Mapped[Folder | None] = relationship(back_populates="documents")
-    extraction_metadata: Mapped[DocumentMetadata] = relationship(
-        back_populates="document", uselist=False, cascade="all, delete-orphan",
-        passive_deletes=True,
-    )
     chunks: Mapped[list[Chunk]] = relationship(
         back_populates="document", cascade="all, delete-orphan", passive_deletes=True
     )
-
-
-class DocumentMetadata(Base):
-    __tablename__ = "rag_document_metadata"
-
-    document_id: Mapped[UUID] = mapped_column(
-        ForeignKey("rag_document.id", ondelete="CASCADE"), primary_key=True
-    )
-    extractor: Mapped[str] = mapped_column(String, nullable=False)
-    metadata_json: Mapped[dict | None] = mapped_column(JSONB)
-    document: Mapped[StoredDocument] = relationship(back_populates="extraction_metadata")
 
 
 class Chunk(Base):
