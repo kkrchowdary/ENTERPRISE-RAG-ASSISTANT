@@ -125,6 +125,19 @@ def candidate(identifier: str, text: str):
     return identifier, Document(page_content=text, metadata={"source": identifier})
 
 
+def test_bm25_demo_ranks_keyword_matches():
+    from app.rag.bm25_demo import bm25_top
+
+    rows = [
+        {"content": "invoice number xy123 paid"},
+        {"content": "weather is sunny"},
+        {"content": "xy123 xy123 refund"},
+    ]
+    top = bm25_top("XY123 refund?", rows)
+    assert [row["content"] for _, row in top] == ["xy123 xy123 refund", "invoice number xy123 paid"]
+    assert bm25_top("missing", rows) == [] and bm25_top("???", rows) == []
+
+
 def test_bm25_and_reciprocal_rank_fusion():
     lexical_only = candidate("lexical", "special identifier xy123")
     semantic_only = candidate("semantic", "related meaning")
