@@ -86,7 +86,7 @@ def test_ingestion_logs_counts_without_filename_or_content(monkeypatch, logs):
 
     async def save(chunks, vectors, **kwargs):
         assert chunks[0].page_content == secret
-        return uuid4()
+        return uuid4(), len(chunks)
 
     monkeypatch.setattr(pipeline, "embed_documents", embed)
     monkeypatch.setattr(pipeline, "store_documents", save)
@@ -112,7 +112,7 @@ def test_ingestion_logs_counts_without_filename_or_content(monkeypatch, logs):
 
 def test_retrieval_logs_stages_and_counts(monkeypatch, logs):
     settings = SimpleNamespace(embeddings_model="model", collection_name="collection")
-    chunk = (uuid4(), "PRIVATE_RETRIEVED_CONTENT", {"source": "PRIVATE_FILENAME"})
+    chunk = (uuid4(), "PRIVATE_RETRIEVED_CONTENT", {"source": "PRIVATE_FILENAME"}, uuid4())
 
     class Embeddings:
         async def aembed_query(self, query):

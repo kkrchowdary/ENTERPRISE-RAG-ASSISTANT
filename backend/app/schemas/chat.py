@@ -8,6 +8,7 @@ class ChatRequest(BaseModel):
 class Source(BaseModel):
     source: str
     page: int | None = None
+    document_id: str | None = None
 
 
 class ChatResponse(BaseModel):

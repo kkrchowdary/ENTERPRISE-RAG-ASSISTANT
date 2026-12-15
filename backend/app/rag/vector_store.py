@@ -3,11 +3,12 @@ import hashlib
 import logging
 import math
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from langchain_core.documents import Document
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.logging import log_operation
@@ -18,13 +19,96 @@ from app.llm.embeddings import get_embeddings, validate_embedding_inputs
 logger = logging.getLogger(__name__)
 
 
+class IdempotencyConflictError(ValueError):
+    pass
+
+
+async def find_existing_upload(
+    session: AsyncSession, key: str, filename: str, content_hash: str,
+) -> tuple[UUID, int] | None:
+    existing = await session.scalar(
+        select(StoredDocument).where(
+            StoredDocument.collection_name == get_settings().collection_name,
+            StoredDocument.idempotency_key == key,
+        )
+    )
+    if existing is None:
+        return None
+    metadata = existing.metadata_json or {}
+    if existing.name != filename or metadata.get("content_hash") != content_hash:
+        raise IdempotencyConflictError("Idempotency key was already used for a different upload")
+    count = metadata.get("chunk_count")
+    if not isinstance(count, int) or count < 1:
+        raise RuntimeError("Stored upload has invalid chunk count")
+    return existing.id, count
+
+
+async def lookup_upload(key: str, filename: str, content_hash: str) -> tuple[UUID, int] | None:
+    async with get_session_factory()() as session:
+        return await find_existing_upload(session, key, filename, content_hash)
+
+
 def save_original(directory: Path, document_id: UUID, extension: str, content: bytes) -> str:
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{document_id}{extension}"
-    with path.open("xb") as file:
-        file.write(content)
+    created = False
+    try:
+        with path.open("xb") as file:
+            created = True
+            file.write(content)
+    except OSError:
+        if created:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("vector_store.partial_original_cleanup_failed")
+        raise
     return str(path)
+
+
+async def reconcile_original(document_id: UUID, path: str, lock_id: int) -> None:
+    async with get_session_factory()() as session:
+        async with session.begin():
+            # Wait for the writer, then start a fresh snapshot even at repeatable-read isolation.
+            await session.execute(text("SELECT pg_advisory_xact_lock(:key)").bindparams(key=lock_id))
+        async with session.begin():
+            existing = await session.scalar(
+                select(StoredDocument.id).where(StoredDocument.id == document_id)
+            )
+            if existing is None:
+                await asyncio.to_thread(Path(path).unlink, missing_ok=True)
+
+
+def valid_vectors(documents: list[Document], vectors: list[list[float]]) -> bool:
+    return bool(documents) and len(vectors) == len(documents) and all(
+        len(vector) == 384 and all(math.isfinite(value) for value in vector)
+        for vector in vectors
+    )
+
+
+def prepare_chunks(
+    document_id: UUID, documents: list[Document], vectors: list[list[float]],
+) -> tuple[list[Chunk], list[float]]:
+    if not valid_vectors(documents, vectors):
+        raise ValueError("Document chunks and embeddings must be nonempty and aligned")
+    document_embedding = [
+        math.fsum(values) / len(vectors) for values in zip(*vectors, strict=True)
+    ]
+    chunks = []
+    for index, (doc, vector) in enumerate(zip(documents, vectors, strict=True)):
+        chunk_id = uuid5(document_id, str(index))
+        chunk_hash = hashlib.sha256(doc.page_content.encode("utf-8")).hexdigest()
+        metadata = {
+            **doc.metadata, "document_id": str(document_id), "chunk_id": str(chunk_id),
+            "chunk_index": index, "chunk_type": "text", "content_hash": chunk_hash,
+        }
+        chunks.append(Chunk(
+            id=chunk_id, content=doc.page_content, metadata_json=metadata,
+            embedding=vector, chunk_index=index, chunk_type="text",
+            content_hash=chunk_hash,
+        ))
+    return chunks, document_embedding
 
 
 async def embed_documents(documents: list[Document]) -> list[list[float]]:
@@ -34,70 +118,84 @@ async def embed_documents(documents: list[Document]) -> list[list[float]]:
         embeddings = await asyncio.to_thread(get_embeddings)
         await asyncio.to_thread(validate_embedding_inputs, embeddings, documents)
         vectors = await embeddings.aembed_documents([doc.page_content for doc in documents])
-        if (len(vectors) != len(documents)
-                or any(len(vector) != 384 or not all(math.isfinite(x) for x in vector)
-                       for vector in vectors)):
+        if not await asyncio.to_thread(valid_vectors, documents, vectors):
             raise ValueError("The embedding model must return one 384-dimensional vector per chunk")
         return vectors
 
 
 async def store_documents(
     documents: list[Document], vectors: list[list[float]], *, filename: str, content: bytes,
-    page_count: int | None, extractor: str,
-) -> UUID:
-    if (not documents or len(vectors) != len(documents)
-            or any(len(vector) != 384 or not all(math.isfinite(x) for x in vector)
-                   for vector in vectors)):
-        raise ValueError("Document chunks and embeddings must be nonempty and aligned")
+    page_count: int | None, extractor: str, idempotency_key: str | None = None,
+    content_hash: str | None = None,
+) -> tuple[UUID, int]:
+    document_id = uuid4()
+    chunks, document_embedding = await asyncio.to_thread(
+        prepare_chunks, document_id, documents, vectors
+    )
     settings = get_settings()
-    document_embedding = [
-        math.fsum(values) / len(vectors) for values in zip(*vectors, strict=True)
-    ]
+    content_hash = content_hash or await asyncio.to_thread(
+        lambda: hashlib.sha256(content).hexdigest()
+    )
+    document_lock = int.from_bytes(
+        hashlib.sha256(b"document:" + document_id.bytes).digest()[:8], "big", signed=True
+    )
+    storage_path: str | None = None
     with log_operation(logger, "vector_store.write"):
-        async with get_session_factory()() as session, session.begin():
-            await session.execute(
-                insert(Collection)
-                .values(name=settings.collection_name, embedding_model=settings.embeddings_model)
-                .on_conflict_do_nothing(index_elements=[Collection.name])
-            )
-            model = await session.scalar(
-                select(Collection.embedding_model).where(Collection.name == settings.collection_name)
-            )
-            if model != settings.embeddings_model:
-                raise ValueError("Collection uses a different embedding model; choose a new collection")
-            document_id = uuid4()
-            extension = Path(filename).suffix.lower()
-            storage_path = await asyncio.to_thread(
-                save_original, settings.documents_dir, document_id, extension, content
-            )
-            chunks = []
-            for index, (doc, vector) in enumerate(zip(documents, vectors, strict=True)):
-                chunk_id = uuid4()
-                content_hash = hashlib.sha256(doc.page_content.encode("utf-8")).hexdigest()
-                metadata = {
-                    **doc.metadata, "document_id": str(document_id), "chunk_id": str(chunk_id),
-                    "chunk_index": index, "chunk_type": "text", "content_hash": content_hash,
-                }
-                chunks.append(Chunk(
-                    id=chunk_id, content=doc.page_content, metadata_json=metadata,
-                    embedding=vector, chunk_index=index, chunk_type="text",
-                    content_hash=content_hash,
-                ))
-            document = StoredDocument(
-                id=document_id, collection_name=settings.collection_name, name=filename,
-                extension=extension, storage_path=storage_path, page_count=page_count,
-                size_bytes=len(content), embedding=document_embedding,
-                extractor=extractor, metadata_json={
-                    "content_hash": hashlib.sha256(content).hexdigest(),
-                    "embedding_model": settings.embeddings_model, "chunk_count": len(chunks),
-                    "name": filename, "extension": extension, "size_bytes": len(content),
-                    "page_count": page_count, "extractor": extractor,
-                },
-                chunks=chunks,
-            )
-            session.add(document)
+        try:
+            async with get_session_factory()() as session, session.begin():
+                if idempotency_key is not None:
+                    await session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
+                await session.execute(
+                    insert(Collection)
+                    .values(name=settings.collection_name, embedding_model=settings.embeddings_model)
+                    .on_conflict_do_nothing(index_elements=[Collection.name])
+                )
+                model = await session.scalar(
+                    select(Collection.embedding_model).where(Collection.name == settings.collection_name)
+                )
+                if model != settings.embeddings_model:
+                    raise ValueError("Collection uses a different embedding model; choose a new collection")
+                if idempotency_key is not None:
+                    lock_bytes = hashlib.sha256(
+                        (settings.collection_name + ":" + idempotency_key).encode("utf-8")
+                    ).digest()[:8]
+                    lock_id = int.from_bytes(lock_bytes, "big", signed=True)
+                    await session.execute(text("SELECT pg_advisory_xact_lock(:key)").bindparams(key=lock_id))
+                    existing = await find_existing_upload(session, idempotency_key, filename, content_hash)
+                    if existing is not None:
+                        return existing
+                await session.execute(
+                    text("SELECT pg_advisory_xact_lock(:key)").bindparams(key=document_lock)
+                )
+                extension = Path(filename).suffix.lower()
+                storage_path = await asyncio.to_thread(
+                    save_original, settings.documents_dir, document_id, extension, content
+                )
+                document = StoredDocument(
+                    id=document_id, collection_name=settings.collection_name, name=filename,
+                    extension=extension, storage_path=storage_path, page_count=page_count,
+                    idempotency_key=idempotency_key,
+                    size_bytes=len(content), embedding=document_embedding,
+                    extractor=extractor, metadata_json={
+                        "content_hash": content_hash,
+                        "embedding_model": settings.embeddings_model, "chunk_count": len(chunks),
+                        "name": filename, "extension": extension, "size_bytes": len(content),
+                        "page_count": page_count, "extractor": extractor,
+                    },
+                    chunks=chunks,
+                )
+                session.add(document)
+        except Exception:
+            if storage_path is not None:
+                try:
+                    await asyncio.wait_for(
+                        reconcile_original(document_id, storage_path, document_lock), timeout=10
+                    )
+                except Exception:
+                    logger.exception("vector_store.reconcile_failed; original was retained")
+            raise
         logger.info("vector_store.inserted", extra={"chunk_count": len(documents)})
-        return document_id
+        return document_id, len(documents)
 
 
 async def add_documents(
@@ -105,10 +203,11 @@ async def add_documents(
     page_count: int | None, extractor: str,
 ) -> UUID:
     vectors = await embed_documents(documents)
-    return await store_documents(
+    document_id, _ = await store_documents(
         documents, vectors, filename=filename, content=content,
         page_count=page_count, extractor=extractor,
     )
+    return document_id
 
 
 if __name__ == "__main__":
@@ -123,11 +222,12 @@ if __name__ == "__main__":
         await initialize_database()
         folder = get_settings().documents_dir.resolve()
         supported = LoaderOrchestrator().loaders
-        for path in sorted(folder.rglob("*")):
+        paths = await asyncio.to_thread(lambda: sorted(folder.rglob("*")))
+        for path in paths:
             if not path.is_file() or path.suffix.lstrip(".").lower() not in supported:
                 continue
-            content = path.read_bytes()
-            digest = hashlib.sha256(content).hexdigest()
+            content = await asyncio.to_thread(path.read_bytes)
+            digest = await asyncio.to_thread(lambda: hashlib.sha256(content).hexdigest())
             async with get_session_factory()() as session:
                 seen = await session.scalar(
                     select(StoredDocument.id)

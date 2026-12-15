@@ -96,6 +96,72 @@ def test_tokens_arrive_before_generation_finishes(monkeypatch):
     asyncio.run(run())
 
 
+def test_reasoning_streams_from_both_model_calls_separately(monkeypatch):
+    async def run():
+        gate = asyncio.Event()
+
+        class Agent:
+            async def astream(self, state, config, stream_mode):
+                assert stream_mode == ["messages", "updates"]
+                yield "messages", (
+                    AIMessageChunk(content="", additional_kwargs={"reasoning_content": "agent thought"}),
+                    {},
+                )
+                await gate.wait()
+                yield "updates", {"model": {"messages": [AIMessage(
+                    content="", tool_calls=[{
+                        "name": "current_time", "args": {}, "id": "time-1", "type": "tool_call",
+                    }],
+                )]}}
+                yield "updates", {"tools": {"messages": [
+                    graph_module.ToolMessage(content="time", name="current_time", tool_call_id="time-1")
+                ]}}
+
+        class Answer:
+            async def astream(self, messages):
+                yield AIMessageChunk(
+                    content="", additional_kwargs={"reasoning_content": "answer thought"}
+                )
+                yield AIMessageChunk(content="Final answer")
+
+        monkeypatch.setattr(graph_module, "create_agent", lambda **kwargs: Agent())
+        monkeypatch.setattr(graph_module, "get_chat_model", lambda: Answer())
+        stream = graph_module.graph.astream({"question": "time"}, stream_mode="custom")
+        try:
+            first = await asyncio.wait_for(anext(stream), 5)
+            assert first == {"type": "reasoning", "stage": "agent", "text": "agent thought"}
+            gate.set()
+            events = [event async for event in stream]
+            assert {"type": "reasoning", "stage": "answer", "text": "answer thought"} in events
+            assert "".join(event["text"] for event in events if event["type"] == "token") == "Final answer"
+            assert [event["type"] for event in events if event["type"].startswith("tool_")] == [
+                "tool_start", "tool_end"
+            ]
+        finally:
+            await stream.aclose()
+
+    asyncio.run(run())
+
+
+def test_reasoning_events_are_framed_as_sse(monkeypatch):
+    no_database(monkeypatch)
+
+    class FakeGraph:
+        async def astream(self, state, stream_mode):
+            yield {"type": "reasoning", "stage": "agent", "text": "Step one\nStep two"}
+            yield {"type": "token", "text": "Answer"}
+
+    monkeypatch.setattr(chat_route, "graph", FakeGraph())
+    with TestClient(app) as client:
+        response = client.post("/chat/stream", json={"question": "Question"})
+    assert "event: reasoning\n" in response.text
+    assert parse_events(response.text) == [
+        {"type": "reasoning", "stage": "agent", "text": "Step one\nStep two"},
+        {"type": "token", "text": "Answer"},
+        {"type": "done"},
+    ]
+
+
 def test_stream_empty_retrieval_returns_no_context(monkeypatch):
     no_database(monkeypatch)
 
@@ -141,6 +207,38 @@ def test_stream_includes_document_sources(monkeypatch):
     events = parse_events(response.text)
     assert next(event for event in events if event["type"] == "sources")["sources"] == [
         {"source": "doc.pdf", "page": 2}
+    ]
+
+
+def test_stream_keeps_same_name_documents_distinct(monkeypatch):
+    no_database(monkeypatch)
+
+    async def search(query):
+        return [
+            Document(page_content="First", metadata={
+                "source": "same.pdf", "page": 0, "document_id": "first-id",
+            }),
+            Document(page_content="Second", metadata={
+                "source": "same.pdf", "page": 0, "document_id": "second-id",
+            }),
+        ]
+
+    monkeypatch.setattr(tools, "search", search)
+    agent = ToolModel(responses=[
+        AIMessage(content="", tool_calls=[{
+            "name": "search_documents", "args": {"query": "answer"},
+            "id": "search-1", "type": "tool_call",
+        }]),
+        AIMessage(content="intermediate"),
+    ])
+    models = iter([agent, StreamingAnswer()])
+    monkeypatch.setattr(graph_module, "get_chat_model", lambda: next(models))
+    with TestClient(app) as client:
+        response = client.post("/chat/stream", json={"question": "Compare documents"})
+    sources = next(event for event in parse_events(response.text) if event["type"] == "sources")
+    assert sources["sources"] == [
+        {"source": "same.pdf", "page": 0, "document_id": "first-id"},
+        {"source": "same.pdf", "page": 0, "document_id": "second-id"},
     ]
 
 

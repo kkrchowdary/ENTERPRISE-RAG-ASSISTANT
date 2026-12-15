@@ -1,6 +1,7 @@
 export type Source = {
   source: string;
   page: number | null;
+  document_id?: string | null;
 };
 
 export type UploadedDocument = {
@@ -11,6 +12,7 @@ export type UploadedDocument = {
 
 export type ChatStreamEvent =
   | { type: "token"; text: string }
+  | { type: "reasoning"; stage: "agent" | "answer"; text: string }
   | { type: "sources"; sources: Source[] }
   | { type: "tool_start" | "tool_end"; tool: string }
   | { type: "done" }
@@ -38,6 +40,10 @@ export function parseSseBlock(block: string): ChatStreamEvent | null {
     case "token":
       if (typeof payload.text !== "string") break;
       return { type: "token", text: payload.text };
+    case "reasoning":
+      if ((payload.stage !== "agent" && payload.stage !== "answer") ||
+          typeof payload.text !== "string") break;
+      return { type: "reasoning", stage: payload.stage, text: payload.text };
     case "sources":
       if (!Array.isArray(payload.sources)) break;
       return {
@@ -46,11 +52,17 @@ export function parseSseBlock(block: string): ChatStreamEvent | null {
           if (
             !isRecord(source) ||
             typeof source.source !== "string" ||
-            (source.page !== null && typeof source.page !== "number")
+            (source.page !== null && typeof source.page !== "number") ||
+            (source.document_id !== undefined &&
+              source.document_id !== null && typeof source.document_id !== "string")
           ) {
             throw new Error("The chat service returned invalid source details.");
           }
-          return { source: source.source, page: source.page };
+          return {
+            source: source.source,
+            page: source.page,
+            ...(source.document_id !== undefined ? { document_id: source.document_id } : {}),
+          };
         }),
       };
     case "tool_start":
@@ -101,14 +113,24 @@ export async function checkApiHealth(): Promise<void> {
   if (!response.ok) throw await responseError(response);
 }
 
-export async function uploadDocument(file: File): Promise<UploadedDocument> {
+export async function uploadDocument(
+  file: File,
+  idempotencyKey: string = crypto.randomUUID(),
+): Promise<UploadedDocument> {
   const form = new FormData();
   form.append("file", file);
 
-  const response = await request("/api/documents", {
+  const init: RequestInit = {
     method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
     body: form,
-  });
+  };
+  let response: Response;
+  try {
+    response = await request("/api/documents", init);
+  } catch {
+    response = await request("/api/documents", init);
+  }
   if (!response.ok) throw await responseError(response);
 
   const uploaded: unknown = await response.json();

@@ -51,8 +51,10 @@ def fuse(semantic: list[Candidate], lexical: list[Candidate]) -> list[Document]:
     return [documents[key] for key in sorted(scores, key=lambda key: -scores[key])[:20]]
 
 
-def as_candidate(identifier: UUID, content: str, metadata: dict) -> Candidate:
-    return str(identifier), Document(page_content=content, metadata=metadata)
+def as_candidate(identifier: UUID, content: str, metadata: dict, document_id: UUID) -> Candidate:
+    return str(identifier), Document(page_content=content, metadata={
+        **metadata, "document_id": str(document_id), "chunk_id": str(identifier),
+    })
 
 
 async def search(query: str) -> list[Document]:
@@ -73,7 +75,7 @@ async def search(query: str) -> list[Document]:
                     return []
                 if model != settings.embeddings_model:
                     raise ValueError("Collection uses a different embedding model; choose a new collection")
-                columns = (Chunk.id, Chunk.content, Chunk.metadata_json)
+                columns = (Chunk.id, Chunk.content, Chunk.metadata_json, Chunk.document_id)
                 all_chunks = (await session.execute(
                     select(*columns)
                     .join(Chunk.document)

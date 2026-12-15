@@ -40,7 +40,7 @@ model and the first search downloads the reranker from Hugging Face. Defaults:
 a small English model producing 384-dimensional vectors;
 [`cross-encoder/ms-marco-MiniLM-L6-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2)
 for reranking; and [`qwen3:4b`](https://ollama.com/library/qwen3:4b), a 2.5 GB
-quantized chat model. Qwen thinking is disabled. Speed and quality depend on
+quantized chat model. Qwen thinking is enabled. Speed and quality depend on
 the hardware and documents.
 
 To inspect retrieval and a generated answer, first index documents using
@@ -95,14 +95,13 @@ download or inference failure fails the search instead of silently skipping
 reranking. Ollama generation uses `temperature=0`; this application does not
 set generation `top_k` or `top_p`, so Ollama/model defaults apply.
 
-The current chunk configuration permits 1,000 tokenizer tokens, while MiniLM
-accepts 256 tokens including special tokens. Uploads with oversized chunks are
-rejected before indexing rather than silently truncated. Reduce `chunk_size`
-in `backend/app/rag/chunking.py` (for example, to 200), ensure `chunk_overlap`
-is smaller than the new chunk size, and re-upload the document.
-BM25 currently reads and scores all chunks in the collection per search, and
-pgvector uses exact search without an approximate index. This favors simplicity
-over large-corpus performance.
+The chunk configuration uses 200 tokenizer tokens with 40 tokens of overlap;
+MiniLM accepts 256 tokens including special tokens. Uploads with oversized
+chunks are rejected before indexing rather than silently truncated. Reduce
+`chunk_size` in `backend/app/rag/chunking.py` if needed, ensure
+`chunk_overlap` is smaller, and re-upload the document. BM25 reads and scores
+all chunks in the collection per search. An HNSW index is created for pgvector;
+PostgreSQL decides whether to use it.
 
 ## API
 
@@ -151,7 +150,16 @@ curl.exe -H "Content-Type: application/json" -d '{"question":"What does the docu
 `POST /documents` accepts one file, up to 10 MiB: PDF, TXT, Markdown, CSV,
 PPTX, XLSX, XLS, or DOCX. It returns the document UUID, filename, and number
 of indexed chunks. It does not expose the server's stored-file path.
+For safe retries, send the same `Idempotency-Key` header (1–200 visible ASCII
+characters) with the same filename and bytes. A successful retry returns the
+original document ID and chunk count; reusing the key for different input
+returns HTTP 409. Keys are scoped to the collection and retained with the
+document. Omit the header or use a new key for an intentional duplicate.
+The frontend retries a network failure once with the same key and offers a
+retry button while the page remains open.
 `POST /chat` accepts a question and returns an answer and a list of sources.
+Sources include a document ID so uploads with the same filename remain
+distinguishable.
 `GET /health` checks that the API is running, not that Ollama is available.
 The weather tool sends the requested city to
 [Open-Meteo](https://open-meteo.com/en/terms) and requires internet access.
@@ -161,7 +169,8 @@ local timezone.
 `POST /chat/stream` accepts the same JSON as `/chat` and returns Server-Sent
 Events (`text/event-stream`). Each event's JSON includes a `type`:
 `tool_start` and `tool_end` include the tool name, `sources` includes the
-source list, `token` contains answer text, and `done` marks completion. Errors
+source list, `token` contains answer text, `reasoning` contains model thinking
+text and its `stage` (`agent` or `answer`), and `done` marks completion. Errors
 produce an `error` event instead of `done`; once streaming starts the HTTP
 status remains 200. Client disconnects cancel the workflow.
 
@@ -169,9 +178,11 @@ status remains 200. Client disconnects cancel the workflow.
 curl.exe -N -H "Content-Type: application/json" -d '{"question":"What time is it?"}' http://localhost:8000/chat/stream
 ```
 
-Only tool activity is streamed as agent progress; private reasoning is not
-intentionally exposed. The agent selects tools first, then a separate model
-call streams the final answer, which adds latency compared with one model call.
+Model reasoning is streamed to clients and can contain sensitive document
+content or unverified statements. Only enable access for trusted users.
+The agent selects tools first, then a separate model call streams the final
+answer and its reasoning, which adds latency compared with one model call.
+Models that do not emit separate reasoning content produce no reasoning events.
 Qwen3 4B supports Ollama streaming and tool calling.
 
 Uploaded originals are retained under generated UUID filenames in
@@ -180,9 +191,12 @@ The files contain the original, potentially sensitive content and require
 appropriate filesystem access controls and backups. PostgreSQL stores document
 names, extensions, internal paths, byte sizes, PDF page counts, extractor
 metadata, and chunks linked to their document by foreign keys. Page counts for
-other formats are unknown (`NULL`). Repeated uploads create new documents and
-chunks. A failed or ambiguous database commit can leave an unreferenced original
-file; investigate before manually removing any such file.
+other formats are unknown (`NULL`). Repeated uploads without the same
+idempotency key create new documents and chunks. After a storage error, the
+application waits for the database transaction to finish and removes the
+original only if it can confirm there is no document row. Cancellation, an
+unavailable database, or failed partial-file cleanup can still leave an
+unreferenced original; investigate before manually removing any such file.
 
 Uploads run an ingestion LangGraph subgraph: load, split, embed, and store.
 The folder record identifies the local original-file storage directory, not a
@@ -191,8 +205,9 @@ arithmetic mean of its chunk embeddings (not normalized); retrieval continues
 to rank chunk embeddings. Document metadata records the extractor, file details,
 embedding model and SHA-256 file hash. Each chunk stores its index, text type,
 SHA-256 text hash, vector and JSONB source metadata, including document and
-chunk IDs. Loader-provided metadata is preserved. Hashes identify content but
-do not deduplicate uploads. Deleting a document row cascades to its metadata
+chunk IDs. New chunk IDs are deterministic within their document and index.
+Loader-provided metadata is preserved. Hashes identify content but do not
+deduplicate uploads. Deleting a document row cascades to its metadata
 and chunks, but does not delete the original file.
 
 Startup performs an additive PostgreSQL schema upgrade and changes existing

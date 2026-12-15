@@ -47,7 +47,7 @@ async def main(question: str) -> None:
     print(f"Question: {question}")
     print(f"Query tokens: {tokenize(question)}")
     print(f"Chunks searched: {len(rows)}")
-    top = bm25_top(question, rows)
+    top = await asyncio.to_thread(bm25_top, question, rows)
     print(f"BM25 matches ({len(top)}):")
     for rank, (score, row) in enumerate(top, 1):
         print(json.dumps({

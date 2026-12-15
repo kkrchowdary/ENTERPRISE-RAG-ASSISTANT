@@ -185,8 +185,8 @@ def test_hybrid_reranking_reaches_generation_with_sources(monkeypatch, reranker_
     lexical = (lexical_id, "rare code xy123", {
         "source": "lexical.pdf", "page": 2, "chunk_id": str(lexical_id),
         "document_id": str(document_id), "chunk_index": 1,
-    })
-    semantic = (uuid4(), "related concept", {"source": "semantic.txt"})
+    }, document_id)
+    semantic = (uuid4(), "related concept", {"source": "semantic.txt"}, uuid4())
     statements = []
     prompts = []
 
@@ -324,7 +324,8 @@ def test_ingestion_stores_vectors_and_checks_collection_model(monkeypatch, tmp_p
             return self
 
         async def execute(self, statement):
-            assert "ON CONFLICT" in str(statement.compile(dialect=postgresql.dialect()))
+            sql = str(statement.compile(dialect=postgresql.dialect()))
+            assert "ON CONFLICT" in sql or "pg_advisory_xact_lock" in sql
 
         async def scalar(self, statement):
             return self.model
@@ -614,6 +615,28 @@ def test_real_postgres_roundtrip(monkeypatch, tmp_path):
             result = await retriever.search("blue sky")
             assert result[0].page_content == "The sky is blue"
             assert result[0].metadata["document_id"] == str(document_id)
+            key = hashlib.sha256(b"retry-key").hexdigest()
+            chunks = [Document(page_content="retry data", metadata={"source": "retry.txt"})]
+            vectors = [[1.0] + [0.0] * 383]
+
+            async def upload_retry(content=b"retry data"):
+                return await vector_store.store_documents(
+                    chunks, vectors, filename="retry.txt", content=content, page_count=None,
+                    extractor="TextLoader", idempotency_key=key,
+                )
+
+            first, retry = await asyncio.gather(upload_retry(), upload_retry())
+            assert first == retry
+            with pytest.raises(vector_store.IdempotencyConflictError):
+                await upload_retry(b"different data")
+            async with get_session_factory()() as session:
+                matching = (await session.execute(
+                    select(StoredDocument.id).where(
+                        StoredDocument.collection_name == settings.collection_name,
+                        StoredDocument.idempotency_key == key,
+                    )
+                )).scalars().all()
+                assert matching == [first[0]]
             async with get_session_factory()() as session, session.begin():
                 await session.execute(delete(StoredDocument).where(StoredDocument.id == document_id))
                 assert await session.scalar(

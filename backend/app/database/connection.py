@@ -47,12 +47,17 @@ async def initialize_database() -> None:
         await connection.run_sync(Base.metadata.create_all)
         for statement in (
             "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS embedding vector(384)",
+            "ALTER TABLE rag_document ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(64)",
             "ALTER TABLE rag_chunk_v2 ADD COLUMN IF NOT EXISTS chunk_index INTEGER",
             "ALTER TABLE rag_chunk_v2 ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64)",
             "ALTER TABLE rag_chunk_v2 ADD COLUMN IF NOT EXISTS chunk_type VARCHAR",
         ):
             await connection.execute(text(statement))
         await create_indexes(connection)
+        await connection.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_rag_document_idempotency "
+            "ON rag_document (collection_name, idempotency_key)"
+        ))
         for table in ("rag_chunk_v2",):
             constraint = f"{table}_document_id_fkey"
             action = await connection.scalar(text(

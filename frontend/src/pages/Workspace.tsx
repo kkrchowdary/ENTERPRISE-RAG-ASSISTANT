@@ -18,6 +18,7 @@ type Message = {
   content: string;
   sources: Source[];
   activity: string[];
+  reasoning?: { agent: string; answer: string };
   error?: string;
 };
 
@@ -79,6 +80,7 @@ export default function Workspace() {
   const [uploadError, setUploadError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const failedUpload = useRef<{ file: File; key: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -94,9 +96,10 @@ export default function Workspace() {
     };
   }, []);
 
-  async function addDocument(file: File) {
+  async function addDocument(file: File, key: string = crypto.randomUUID()) {
     setUploadNotice("");
     setUploadError("");
+    failedUpload.current = null;
 
     const validationError = validateFile(file);
     if (validationError) {
@@ -106,10 +109,11 @@ export default function Workspace() {
 
     setIsUploading(true);
     try {
-      const uploaded = await uploadDocument(file);
+      const uploaded = await uploadDocument(file, key);
       setDocuments((current) => [uploaded, ...current]);
       setUploadNotice(`${uploaded.filename} is ready · ${uploaded.chunks} chunks indexed`);
     } catch (error) {
+      failedUpload.current = { file, key };
       setUploadError(
         error instanceof Error ? error.message : "The file could not be uploaded.",
       );
@@ -179,6 +183,14 @@ export default function Workspace() {
             ...message,
             content: message.content + event.text,
           }));
+        } else if (event.type === "reasoning") {
+          updateAssistant(assistantId, (message) => {
+            const reasoning = message.reasoning ?? { agent: "", answer: "" };
+            return {
+              ...message,
+              reasoning: { ...reasoning, [event.stage]: reasoning[event.stage] + event.text },
+            };
+          });
         } else if (event.type === "sources") {
           updateAssistant(assistantId, (message) => ({
             ...message,
@@ -309,6 +321,19 @@ export default function Workspace() {
             {uploadError || uploadNotice}
           </p>
         )}
+        {uploadError && failedUpload.current && (
+          <button
+            className="upload-button"
+            type="button"
+            disabled={isUploading}
+            onClick={() => {
+              const retry = failedUpload.current;
+              if (retry) void addDocument(retry.file, retry.key);
+            }}
+          >
+            Retry upload
+          </button>
+        )}
 
         <div className="shelf-divider" />
         <div className="shelf-list-heading">
@@ -428,6 +453,21 @@ export default function Workspace() {
                       <p className="user-bubble">{message.content}</p>
                     ) : (
                       <>
+                        {(message.reasoning?.agent || message.reasoning?.answer) && (
+                          <details className="activity-trail" open>
+                            <summary>Model reasoning</summary>
+                            {message.reasoning.agent && (
+                              <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                                Agent: {message.reasoning.agent}
+                              </p>
+                            )}
+                            {message.reasoning.answer && (
+                              <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                                Answer: {message.reasoning.answer}
+                              </p>
+                            )}
+                          </details>
+                        )}
                         <div className="answer-text">
                           {message.content || (isStreaming && !message.error ? (
                             <span className="thinking-indicator">
@@ -463,6 +503,9 @@ export default function Workspace() {
                                   <span className="citation-file">
                                     {displaySource(source.source)}
                                   </span>
+                                  {source.document_id && (
+                                    <span className="citation-id">ID {source.document_id}</span>
+                                  )}
                                   {source.page !== null && (
                                     <span className="citation-page">Page {source.page}</span>
                                   )}

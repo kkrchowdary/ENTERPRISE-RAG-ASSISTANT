@@ -20,7 +20,7 @@ def validated_question(request: ChatRequest) -> str:
     return question
 
 
-@router.post("/chat", response_model=ChatResponse)
+@router.post("/chat", response_model=ChatResponse, response_model_exclude_unset=True)
 async def chat(request: ChatRequest) -> ChatResponse:
     return await answer_question(validated_question(request))
 

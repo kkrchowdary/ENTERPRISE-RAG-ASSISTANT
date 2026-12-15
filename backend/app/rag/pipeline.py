@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 import tempfile
 from pathlib import Path
@@ -11,7 +12,7 @@ from langgraph.graph import END, START, StateGraph
 from app.core.logging import log_operation
 from app.rag.chunking import get_splitter
 from app.rag.loaders import LoaderOrchestrator
-from app.rag.vector_store import embed_documents, store_documents
+from app.rag.vector_store import embed_documents, lookup_upload, store_documents
 from app.visualise import visualise_graph
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,9 @@ class IngestionState(TypedDict, total=False):
     chunks: list[Document]
     vectors: list[list[float]]
     document_id: UUID
+    chunk_count: int
+    idempotency_key: str | None
+    content_hash: str | None
 
 
 async def load_node(state: IngestionState) -> dict:
@@ -67,7 +71,7 @@ async def load_node(state: IngestionState) -> dict:
     return {"documents": documents, "page_count": page_count, "extractor": extractor}
 
 
-async def split_node(state: IngestionState) -> dict:
+async def chunk_node(state: IngestionState) -> dict:
     with log_operation(logger, "ingestion.split"):
         chunks = await asyncio.to_thread(split_source, state["documents"])
     logger.info("ingestion.chunks", extra={"chunk_count": len(chunks)})
@@ -78,19 +82,22 @@ async def embed_node(state: IngestionState) -> dict:
     return {"vectors": await embed_documents(state["chunks"])}
 
 
-async def store_node(state: IngestionState) -> dict:
-    document_id = await store_documents(
+async def index_node(state: IngestionState) -> dict:
+    document_id, chunk_count = await store_documents(
         state["chunks"], state["vectors"], filename=state["filename"],
         content=state["content"], page_count=state["page_count"], extractor=state["extractor"],
+        idempotency_key=state.get("idempotency_key"), content_hash=state.get("content_hash"),
     )
-    return {"document_id": document_id}
+    return {"document_id": document_id, "chunk_count": chunk_count}
 
 
 ingestion_builder = StateGraph(IngestionState)
+
 ingestion_builder.add_node("load", load_node)
-ingestion_builder.add_node("split", split_node)
+ingestion_builder.add_node("split", chunk_node)
 ingestion_builder.add_node("embed", embed_node)
-ingestion_builder.add_node("store", store_node)
+ingestion_builder.add_node("store", index_node)
+
 ingestion_builder.add_edge(START, "load")
 ingestion_builder.add_edge("load", "split")
 ingestion_builder.add_edge("split", "embed")
@@ -106,7 +113,18 @@ workflow_builder.add_edge("ingestion", END)
 workflow = workflow_builder.compile()
 
 
-async def ingest(filename: str, content: bytes) -> tuple[UUID, int]:
+async def ingest(
+    filename: str, content: bytes, idempotency_key: str | None = None,
+) -> tuple[UUID, int]:
     with log_operation(logger, "ingestion"):
-        result = await workflow.ainvoke({"filename": filename, "content": content})
-        return result["document_id"], len(result["chunks"])
+        key = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest() if idempotency_key else None
+        content_hash = await asyncio.to_thread(lambda: hashlib.sha256(content).hexdigest()) if key else None
+        if key and content_hash:
+            existing = await lookup_upload(key, filename, content_hash)
+            if existing is not None:
+                return existing
+        result = await workflow.ainvoke({
+            "filename": filename, "content": content,
+            "idempotency_key": key, "content_hash": content_hash,
+        })
+        return result["document_id"], result["chunk_count"]

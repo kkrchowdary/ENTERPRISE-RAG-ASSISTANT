@@ -30,6 +30,7 @@ class StoredDocument(Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
     extension: Mapped[str] = mapped_column(String, nullable=False)
     storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(64))
     page_count: Mapped[int | None] = mapped_column(Integer)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(384))

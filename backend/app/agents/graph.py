@@ -4,7 +4,7 @@ from datetime import datetime
 
 from langchain.agents import create_agent
 from langchain_core.documents import Document
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
@@ -65,11 +65,18 @@ async def rag_agent(state: RAGState) -> dict:
             ),
         )
         tool_messages: list[ToolMessage] = []
-        async for update in agent.astream(
+        async for mode, update in agent.astream(
             {"messages": [{"role": "user", "content": state["question"]}]},
             {"recursion_limit": 20},
-            stream_mode="updates",
+            stream_mode=["messages", "updates"],
         ):
+            if mode == "messages":
+                message, _ = update
+                if isinstance(message, AIMessageChunk):
+                    reasoning = message.additional_kwargs.get("reasoning_content")
+                    if isinstance(reasoning, str) and reasoning:
+                        writer({"type": "reasoning", "stage": "agent", "text": reasoning})
+                continue
             for node in update.values():
                 for message in node.get("messages", []):
                     if isinstance(message, AIMessage):
@@ -94,12 +101,23 @@ async def rag_agent(state: RAGState) -> dict:
             if isinstance(document, Document)
         ]
         sources = list(dict.fromkeys(
-            (str(doc.metadata.get("source", "unknown")), doc.metadata.get("page"))
+            (
+                str(doc.metadata.get("source", "unknown")),
+                doc.metadata.get("page"),
+                doc.metadata.get("document_id"),
+            )
             for doc in documents
         ))
-        source_models = [Source(source=source, page=page) for source, page in sources]
+        source_models = [
+            Source(source=source, page=page, document_id=document_id)
+            if document_id is not None else Source(source=source, page=page)
+            for source, page, document_id in sources
+        ]
         logger.info("agent.context", extra={"source_count": len(source_models)})
-        writer({"type": "sources", "sources": [source.model_dump() for source in source_models]})
+        writer({
+            "type": "sources",
+            "sources": [source.model_dump(exclude_unset=True) for source in source_models],
+        })
         return {
             "tool_results": [
                 {"tool": message.name, "content": message.content} for message in tool_messages
@@ -126,6 +144,9 @@ async def generate_answer(state: RAGState) -> dict:
         reasoning_filter = ReasoningFilter()
         parts = []
         async for chunk in get_chat_model().astream(prompt):
+            reasoning = chunk.additional_kwargs.get("reasoning_content")
+            if isinstance(reasoning, str) and reasoning:
+                writer({"type": "reasoning", "stage": "answer", "text": reasoning})
             text = reasoning_filter.feed(chunk.text)
             if text:
                 parts.append(text)

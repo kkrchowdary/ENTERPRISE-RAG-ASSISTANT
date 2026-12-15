@@ -32,7 +32,7 @@ async def main(question: str) -> None:
     engine = create_async_engine(os.environ["DATABASE_URL"])
 
     try:
-        embeddings = HuggingFaceEmbeddings(model_name=embedding_model)
+        embeddings = await asyncio.to_thread(HuggingFaceEmbeddings, model_name=embedding_model)
         vector = await embeddings.aembed_query(question)
         if len(vector) != 384 or not all(math.isfinite(value) for value in vector):
             raise ValueError("The embedding model must return a finite 384-dimensional vector")

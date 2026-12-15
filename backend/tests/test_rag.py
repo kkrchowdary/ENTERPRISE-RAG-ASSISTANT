@@ -16,6 +16,7 @@ import xlwt
 
 import app.agents.graph as graph_module
 import app.agents.tools as tools
+import app.api.routes.documents as documents_route
 import app.main as main_module
 import app.rag.chunking as chunking
 import app.rag.pipeline as pipeline
@@ -49,7 +50,7 @@ def setup_store(monkeypatch, tmp_path):
 
     async def store_documents(chunks, vectors, **kwargs):
         documents.extend(chunks)
-        return uuid4()
+        return uuid4(), len(chunks)
 
     async def search(query):
         return documents[:4]
@@ -116,6 +117,29 @@ def test_invalid_uploads_and_questions(monkeypatch, tmp_path):
         assert client.post("/chat", json={"question": ""}).status_code == 422
 
 
+def test_upload_idempotency_key_validation_and_conflict(monkeypatch):
+    async def no_database():
+        pass
+
+    calls = []
+
+    async def ingest(filename, content, key):
+        calls.append((filename, content, key))
+        if key == "conflict":
+            raise documents_route.IdempotencyConflictError("key already used")
+        return uuid4(), 1
+
+    monkeypatch.setattr(main_module, "initialize_database", no_database)
+    monkeypatch.setattr(main_module, "dispose_database", no_database)
+    monkeypatch.setattr(documents_route, "ingest", ingest)
+    with TestClient(app) as client:
+        upload = {"file": ("file.txt", b"data", "text/plain")}
+        assert client.post("/documents", files=upload, headers={"Idempotency-Key": "key"}).status_code == 200
+        assert client.post("/documents", files=upload, headers={"Idempotency-Key": "conflict"}).status_code == 409
+        assert client.post("/documents", files=upload, headers={"Idempotency-Key": "bad key"}).status_code == 400
+    assert calls == [("file.txt", b"data", "key"), ("file.txt", b"data", "conflict")]
+
+
 def test_oversized_embedding_input_returns_actionable_error(monkeypatch, tmp_path):
     setup_store(monkeypatch, tmp_path)
 
@@ -174,7 +198,7 @@ def test_ingestion_graph_runs_stages_in_order(monkeypatch):
     async def store(documents, vectors, **kwargs):
         calls.append("store")
         assert vectors == [[1.0] * 384]
-        return document_id
+        return document_id, len(documents)
 
     monkeypatch.setattr(pipeline, "load_source", load)
     monkeypatch.setattr(pipeline, "split_source", split)

@@ -20,7 +20,8 @@ def show(title: str, documents: list) -> None:
 
 async def main(question: str) -> None:
     settings = get_settings()
-    vector = await get_embeddings().aembed_query(question)
+    embeddings = await asyncio.to_thread(get_embeddings)
+    vector = await embeddings.aembed_query(question)
     try:
         async with get_session_factory()() as session:
             model = await session.scalar(
@@ -32,7 +33,7 @@ async def main(question: str) -> None:
             if model != settings.embeddings_model:
                 raise ValueError("Collection uses a different embedding model")
             chunks = (
-                select(Chunk.id, Chunk.content, Chunk.metadata_json)
+                select(Chunk.id, Chunk.content, Chunk.metadata_json, Chunk.document_id)
                 .join(Chunk.document)
                 .where(StoredDocument.collection_name == settings.collection_name)
             )
@@ -44,9 +45,11 @@ async def main(question: str) -> None:
         await dispose_database()
 
     semantic = [as_candidate(*chunk) for chunk in semantic_chunks]
-    lexical = bm25_rank(question, [as_candidate(*chunk) for chunk in all_chunks])
+    lexical = await asyncio.to_thread(
+        bm25_rank, question, [as_candidate(*chunk) for chunk in all_chunks]
+    )
     merged = fuse(semantic, lexical)
-    final = rerank(question, merged)
+    final = await asyncio.to_thread(rerank, question, merged)
 
     print(f"Question: {question}")
     show("1. Semantic (pgvector cosine)", [document for _, document in semantic])
