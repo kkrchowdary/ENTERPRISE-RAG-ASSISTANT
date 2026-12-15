@@ -14,6 +14,7 @@ from app.core.logging import log_operation
 from app.llm.model import get_chat_model
 from app.llm.prompts import ANSWER_PROMPT, SYSTEM_PROMPT
 from app.schemas.chat import ChatResponse, Source
+from app.visualise import visualise_graph
 
 NO_CONTEXT = "I could not find relevant information in the uploaded documents."
 logger = logging.getLogger(__name__)
@@ -146,6 +147,7 @@ builder.add_edge(START, "rag_agent")
 builder.add_edge("rag_agent", "generate_answer")
 builder.add_edge("generate_answer", END)
 graph = builder.compile()
+visualise_graph("chat", graph.get_graph())
 
 
 async def answer_question(question: str) -> ChatResponse:

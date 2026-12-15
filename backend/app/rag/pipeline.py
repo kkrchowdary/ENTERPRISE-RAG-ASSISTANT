@@ -12,6 +12,7 @@ from app.core.logging import log_operation
 from app.rag.chunking import get_splitter
 from app.rag.loaders import LoaderOrchestrator
 from app.rag.vector_store import embed_documents, store_documents
+from app.visualise import visualise_graph
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,7 @@ ingestion_builder.add_edge("split", "embed")
 ingestion_builder.add_edge("embed", "store")
 ingestion_builder.add_edge("store", END)
 ingestion_graph = ingestion_builder.compile()
+visualise_graph("ingestion", ingestion_graph.get_graph())
 
 workflow_builder = StateGraph(IngestionState)
 workflow_builder.add_node("ingestion", ingestion_graph)

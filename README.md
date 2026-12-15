@@ -108,6 +108,27 @@ over large-corpus performance.
 
 API documentation is available at `http://localhost:8000/docs`.
 
+## Workflow visualisations
+
+When the backend imports its compiled graphs, it overwrites Mermaid (`.mmd`)
+and PNG diagrams in `backend/visualisations`. `ingestion` and `chat` show the
+actual compiled LangGraph nodes; `overview` is a manually maintained view of
+both flows, connected through stored documents. Uploads and chat are separate
+requests, not one executable graph. The agent's tool loop and retrieval steps
+are inside the `rag_agent` node in the compiled chat graph.
+
+![Ingestion and question-answering overview](backend/visualisations/overview.png)
+
+[Ingestion graph](backend/visualisations/ingestion.png) |
+[Chat graph](backend/visualisations/chat.png) |
+[Mermaid source for the overview](backend/visualisations/overview.mmd)
+
+PNG rendering requires the local [Graphviz](https://graphviz.org/download/)
+`dot` executable on `PATH`; Mermaid files do not. Rendering runs locally and
+does not send graph details to a remote service. Failures are logged without
+preventing the API from starting; a previously rendered PNG may then be stale.
+Restart the backend after graph changes to regenerate the diagrams.
+
 ## Frontend
 
 From `frontend`, install dependencies and start the development server:

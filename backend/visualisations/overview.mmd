@@ -1,0 +1,60 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	upload(upload)
+	load(load)
+	split(split)
+	embed_chunks(embed_chunks)
+	store(store)
+	postgres_chunks(postgres_chunks)
+	original_file(original_file)
+	upload_response(upload_response)
+	question(question)
+	agent_model(agent_model)
+	search_documents(search_documents)
+	weather(weather)
+	current_time(current_time)
+	query_embedding(query_embedding)
+	vector_search(vector_search)
+	bm25_search(bm25_search)
+	fusion(fusion)
+	rerank(rerank)
+	tool_results(tool_results)
+	no_context_response(no_context_response)
+	answer_model(answer_model)
+	answer_and_sources(answer_and_sources)
+	error(error)
+	upload --> load;
+	load --> split;
+	split --> embed_chunks;
+	embed_chunks --> store;
+	store --> postgres_chunks;
+	store --> original_file;
+	store --> upload_response;
+	question --> agent_model;
+	agent_model -- &nbsp;tool call&nbsp; --> search_documents;
+	agent_model -- &nbsp;tool call&nbsp; --> weather;
+	agent_model -- &nbsp;tool call&nbsp; --> current_time;
+	search_documents --> query_embedding;
+	query_embedding --> vector_search;
+	postgres_chunks --> vector_search;
+	postgres_chunks --> bm25_search;
+	search_documents --> bm25_search;
+	vector_search --> fusion;
+	bm25_search --> fusion;
+	fusion --> rerank;
+	rerank -- &nbsp;tool result&nbsp; --> agent_model;
+	weather -- &nbsp;tool result&nbsp; --> agent_model;
+	current_time -- &nbsp;tool result&nbsp; --> agent_model;
+	agent_model -- &nbsp;agent finished&nbsp; --> tool_results;
+	tool_results -- &nbsp;context found&nbsp; --> answer_model;
+	tool_results -- &nbsp;no context&nbsp; --> no_context_response;
+	answer_model --> answer_and_sources;
+	no_context_response --> answer_and_sources;
+	agent_model -- &nbsp;no tool or tool error&nbsp; --> error;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
