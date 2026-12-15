@@ -3,7 +3,7 @@ import hashlib
 import logging
 import tempfile
 from pathlib import Path
-from typing import TypedDict
+from typing import Required, TypedDict
 from uuid import UUID
 
 from langchain_core.documents import Document
@@ -50,8 +50,8 @@ def load_chunks(filename: str, content: bytes) -> tuple[list[Document], int | No
 
 
 class IngestionState(TypedDict, total=False):
-    filename: str
-    content: bytes
+    filename: Required[str]
+    content: Required[bytes]
     documents: list[Document]
     page_count: int | None
     extractor: str
@@ -72,20 +72,31 @@ async def load_node(state: IngestionState) -> dict:
 
 
 async def chunk_node(state: IngestionState) -> dict:
+    documents = state.get("documents")
+    if documents is None:
+        raise RuntimeError("Documents are missing from ingestion state")
     with log_operation(logger, "ingestion.split"):
-        chunks = await asyncio.to_thread(split_source, state["documents"])
+        chunks = await asyncio.to_thread(split_source, documents)
     logger.info("ingestion.chunks", extra={"chunk_count": len(chunks)})
     return {"chunks": chunks}
 
 
 async def embed_node(state: IngestionState) -> dict:
-    return {"vectors": await embed_documents(state["chunks"])}
+    chunks = state.get("chunks")
+    if chunks is None:
+        raise RuntimeError("Chunks are missing from ingestion state")
+    return {"vectors": await embed_documents(chunks)}
 
 
 async def index_node(state: IngestionState) -> dict:
+    chunks = state.get("chunks")
+    vectors = state.get("vectors")
+    extractor = state.get("extractor")
+    if chunks is None or vectors is None or extractor is None:
+        raise RuntimeError("Required indexing data is missing from ingestion state")
     document_id, chunk_count = await store_documents(
-        state["chunks"], state["vectors"], filename=state["filename"],
-        content=state["content"], page_count=state["page_count"], extractor=state["extractor"],
+        chunks, vectors, filename=state["filename"],
+        content=state["content"], page_count=state.get("page_count"), extractor=extractor,
         idempotency_key=state.get("idempotency_key"), content_hash=state.get("content_hash"),
     )
     return {"document_id": document_id, "chunk_count": chunk_count}
