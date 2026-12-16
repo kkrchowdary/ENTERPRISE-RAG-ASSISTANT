@@ -20,6 +20,14 @@ LOG_FILE = Path(__file__).resolve().parents[2] / "logs" / "app.log"
 
 class RequestContextFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
+        """Attach the current request ID and accept the log record.
+
+        Args:
+            record: Log record to update.
+
+        Returns:
+            True, so the handler emits the record.
+        """
         record.request_id = request_id.get()
         return True
 
@@ -33,6 +41,14 @@ class JsonFormatter(logging.Formatter):
     )
 
     def format(self, record: logging.LogRecord) -> str:
+        """Format a log record and selected context fields as JSON.
+
+        Args:
+            record: Log record to format.
+
+        Returns:
+            JSON text containing the event and available context.
+        """
         data = {
             "timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
             "level": record.levelname,
@@ -53,6 +69,14 @@ class RagLogFileHandler(logging.handlers.RotatingFileHandler):
 
 class SafeServerErrorFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
+        """Replace exception details in a server log record with its type.
+
+        Args:
+            record: Log record to sanitize in place.
+
+        Returns:
+            True, so the handler emits the record.
+        """
         if record.exc_info:
             error_type = record.exc_info[0].__name__
             record.msg = "Server exception (%s); see application logs"
@@ -63,6 +87,7 @@ class SafeServerErrorFilter(logging.Filter):
 
 
 def configure_logging() -> None:
+    """Configure application JSON logging and sanitize server error output."""
     logger = logging.getLogger("app")
     logger.setLevel(logging.INFO)
     if not any(isinstance(handler, RagLogHandler) for handler in logger.handlers):
@@ -94,6 +119,15 @@ def configure_logging() -> None:
 
 @contextmanager
 def log_operation(logger: logging.Logger, name: str):
+    """Log the start and outcome of a timed operation.
+
+    Args:
+        logger: Logger used to emit operation events.
+        name: Prefix for the started, completed, failed, or cancelled event.
+
+    Yields:
+        Control to the operation, reraising any exception after logging.
+    """
     start = time.perf_counter()
     logger.info("%s.started", name)
     try:
@@ -117,10 +151,22 @@ def log_operation(logger: logging.Logger, name: str):
 
 class RequestLoggingMiddleware:
     def __init__(self, app: ASGIApp):
+        """Wrap an ASGI application with request logging.
+
+        Args:
+            app: Downstream ASGI application.
+        """
         self.app = app
         self.logger = logging.getLogger("app.requests")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Log an HTTP request and attach its ID to the response.
+
+        Args:
+            scope: ASGI connection scope.
+            receive: ASGI receive callable passed to the application.
+            send: ASGI send callable used to emit response messages.
+        """
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -134,6 +180,11 @@ class RequestLoggingMiddleware:
         self.logger.info("request.started", extra={"method": method})
 
         async def send_with_context(message: Message) -> None:
+            """Forward a response message while tracking its status and completion.
+
+            Args:
+                message: ASGI response message to send.
+            """
             nonlocal status_code, completed
             if message["type"] == "http.response.start":
                 status_code = message["status"]

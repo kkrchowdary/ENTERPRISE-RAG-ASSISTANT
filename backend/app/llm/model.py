@@ -7,6 +7,7 @@ from app.core.config import get_settings
 
 @lru_cache
 def get_chat_model() -> ChatOllama:
+    """Return the cached Ollama chat model configured for the application."""
     settings = get_settings()
     return ChatOllama(
         model=settings.ollama_chat_model,

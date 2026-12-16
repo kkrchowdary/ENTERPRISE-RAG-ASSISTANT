@@ -19,10 +19,28 @@ CHUNKS_SQL = """
 
 
 def tokenize(value: str) -> list[str]:
+    """Return case-folded word tokens extracted from a string.
+
+    Args:
+        value: Text to tokenize.
+
+    Returns:
+        Word tokens in their original order.
+    """
     return re.findall(r"\w+", value.casefold())
 
 
 def bm25_top(question: str, rows: list[dict], limit: int = 5) -> list[tuple[float, dict]]:
+    """Rank chunk rows sharing question terms by their BM25 score.
+
+    Args:
+        question: Search text to tokenize.
+        rows: Chunk rows containing a ``content`` field.
+        limit: Maximum number of matches; defaults to five.
+
+    Returns:
+        Score and row pairs sorted by descending score.
+    """
     query = tokenize(question)
     rows = [row for row in rows if tokenize(row["content"])]
     if not query or not rows:
@@ -34,6 +52,11 @@ def bm25_top(question: str, rows: list[dict], limit: int = 5) -> list[tuple[floa
 
 
 async def main(question: str) -> None:
+    """Print BM25 results for a question against the configured collection.
+
+    Args:
+        question: Search text passed to the BM25 ranking.
+    """
     load_dotenv()
     engine = create_async_engine(os.environ["DATABASE_URL"])
     try:

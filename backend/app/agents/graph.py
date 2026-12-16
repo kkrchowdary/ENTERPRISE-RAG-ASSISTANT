@@ -23,10 +23,20 @@ KNOWN_TOOLS = {"search_documents", "get_weather", "current_time"}
 
 class ReasoningFilter:
     def __init__(self) -> None:
+        """Initialize an empty buffer for streamed reasoning markers."""
         self.pending = ""
         self.closing: str | None = None
 
     def feed(self, text: str, final: bool = False) -> str:
+        """Remove tagged reasoning from a stream fragment.
+
+        Args:
+            text: Next fragment of model output.
+            final: Whether this is the last fragment; defaults to False.
+
+        Returns:
+            Visible text outside ``think`` and ``analysis`` tags.
+        """
         self.pending += text
         output = ""
         while self.pending:
@@ -55,6 +65,17 @@ class ReasoningFilter:
 
 
 async def rag_agent(state: RAGState) -> dict:
+    """Run the tool-using agent and collect its context and sources.
+
+    Args:
+        state: Graph state containing the user's question.
+
+    Returns:
+        State updates with tool results, sources, and context availability.
+
+    Raises:
+        RuntimeError: If a tool fails or the agent calls no tools.
+    """
     with log_operation(logger, "agent"):
         writer = get_stream_writer()
         agent = create_agent(
@@ -130,6 +151,17 @@ async def rag_agent(state: RAGState) -> dict:
 
 
 async def generate_answer(state: RAGState) -> dict:
+    """Stream an answer using the agent's tool results.
+
+    Args:
+        state: Graph state containing the question, context, and sources.
+
+    Returns:
+        A state update containing the chat response.
+
+    Raises:
+        RuntimeError: If the model produces no visible answer.
+    """
     with log_operation(logger, "answer.generate"):
         writer = get_stream_writer()
         if not state["has_context"]:
@@ -172,6 +204,14 @@ visualise_graph("chat", graph.get_graph())
 
 
 async def answer_question(question: str) -> ChatResponse:
+    """Run the chat graph for a question and return its response.
+
+    Args:
+        question: User question passed to the graph.
+
+    Returns:
+        The graph's answer and sources.
+    """
     with log_operation(logger, "chat.workflow"):
         result = await graph.ainvoke({"question": question})
         return result["response"]

@@ -16,6 +16,19 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 async def upload_document(
     file: UploadFile = File(...), idempotency_key: str | None = Header(default=None),
 ) -> DocumentResponse:
+    """Validate and ingest an uploaded document.
+
+    Args:
+        file: Uploaded file, limited to 10 MiB.
+        idempotency_key: Optional printable ASCII key for safe retries.
+
+    Returns:
+        The stored document ID, filename, and chunk count.
+
+    Raises:
+        HTTPException: If the upload or key is invalid, too large, or conflicts
+            with a previous use of the idempotency key.
+    """
     if idempotency_key is not None and (
         not 1 <= len(idempotency_key) <= 200
         or any(ord(char) < 33 or ord(char) > 126 for char in idempotency_key)

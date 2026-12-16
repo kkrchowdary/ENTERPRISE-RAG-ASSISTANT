@@ -20,10 +20,28 @@ logger = logging.getLogger(__name__)
 
 
 def tokenize(text: str) -> list[str]:
+    """Return case-folded word tokens extracted from text.
+
+    Args:
+        text: Text to tokenize.
+
+    Returns:
+        Word tokens in their original order.
+    """
     return re.findall(r"\w+", text.casefold())
 
 
 def bm25_rank(query: str, candidates: list[Candidate], limit: int = 20) -> list[Candidate]:
+    """Rank candidates sharing query terms using BM25.
+
+    Args:
+        query: Search text to tokenize.
+        candidates: Identifier and document pairs to rank.
+        limit: Maximum number of matches to return; defaults to 20.
+
+    Returns:
+        Matching candidates in descending BM25 score order.
+    """
     query_tokens = tokenize(query)
     if not query_tokens:
         return []
@@ -42,6 +60,15 @@ def bm25_rank(query: str, candidates: list[Candidate], limit: int = 20) -> list[
 
 
 def fuse(semantic: list[Candidate], lexical: list[Candidate]) -> list[Document]:
+    """Combine semantic and lexical rankings with reciprocal-rank fusion.
+
+    Args:
+        semantic: Candidates ordered by semantic relevance.
+        lexical: Candidates ordered by lexical relevance.
+
+    Returns:
+        Up to 20 deduplicated documents ordered by fused score.
+    """
     scores: dict[str, float] = defaultdict(float)
     documents: dict[str, Document] = {}
     for ranking in (semantic, lexical):
@@ -52,12 +79,35 @@ def fuse(semantic: list[Candidate], lexical: list[Candidate]) -> list[Document]:
 
 
 def as_candidate(identifier: UUID, content: str, metadata: dict, document_id: UUID) -> Candidate:
+    """Build a retrieval candidate from a stored chunk.
+
+    Args:
+        identifier: Chunk ID.
+        content: Chunk text.
+        metadata: Existing chunk metadata.
+        document_id: ID of the chunk's parent document.
+
+    Returns:
+        A string chunk ID and document with chunk and document IDs in metadata.
+    """
     return str(identifier), Document(page_content=content, metadata={
         **metadata, "document_id": str(document_id), "chunk_id": str(identifier),
     })
 
 
 async def search(query: str) -> list[Document]:
+    """Search the configured collection and rerank matching chunks.
+
+    Args:
+        query: Search text embedded and used for lexical ranking.
+
+    Returns:
+        Reranked documents, or an empty list if the collection does not exist.
+
+    Raises:
+        ValueError: If the query vector has the wrong dimension or the collection
+            uses a different embedding model.
+    """
     with log_operation(logger, "retrieval"):
         settings = get_settings()
         with log_operation(logger, "embedding.query"):

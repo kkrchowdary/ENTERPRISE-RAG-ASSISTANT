@@ -183,3 +183,6 @@ data/documents/*
 
 # Local application logs
 logs/
+# Local visualisations
+backend/visualisations/
+backend\visualisations/

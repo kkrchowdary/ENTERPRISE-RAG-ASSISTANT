@@ -10,6 +10,7 @@ OUTPUT_DIR = Path(__file__).resolve().parents[1] / "visualisations"
 
 
 def overview_graph() -> Graph:
+    """Build the overview graph of ingestion and question answering."""
     graph = Graph()
     names = (
         "upload", "load", "split", "embed_chunks", "store",
@@ -51,6 +52,14 @@ def overview_graph() -> Graph:
 
 
 def render_graph(name: str, graph: Graph) -> None:
+    """Write a Mermaid graph and attempt to render its PNG with Graphviz.
+
+    Args:
+        name: Output filename stem.
+        graph: Graph to render.
+
+    PNG rendering failures are logged; writing failures propagate to the caller.
+    """
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     (OUTPUT_DIR / f"{name}.mmd").write_text(graph.draw_mermaid(), encoding="utf-8")
     lines = [
@@ -85,6 +94,12 @@ def render_graph(name: str, graph: Graph) -> None:
 
 
 def visualise_graph(name: str, graph: Graph) -> None:
+    """Render a named graph and the application overview, logging write errors.
+
+    Args:
+        name: Output filename stem for the supplied graph.
+        graph: Graph to render alongside the overview.
+    """
     try:
         render_graph(name, graph)
         render_graph("overview", overview_graph())

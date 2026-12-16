@@ -25,6 +25,15 @@ SEARCH_SQL = """
 
 
 async def main(question: str) -> None:
+    """Search indexed chunks and print a grounded answer and diagnostics.
+
+    Args:
+        question: Question to embed and answer from retrieved chunks.
+
+    Raises:
+        ValueError: If the embedding is invalid or the collection model differs.
+        RuntimeError: If the chat model produces no answer.
+    """
     load_dotenv()
     embedding_model = os.environ["EMBEDDINGS_MODEL"]
     collection = os.environ["COLLECTION_NAME"]

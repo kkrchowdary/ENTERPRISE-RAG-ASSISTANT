@@ -23,6 +23,18 @@ class InvalidDocumentError(ValueError):
 
 
 def load_source(filename: str, content: bytes) -> tuple[list[Document], int | None, str]:
+    """Extract documents from an uploaded file.
+
+    Args:
+        filename: Original filename, used to select the loader and label sources.
+        content: Uploaded file bytes.
+
+    Returns:
+        Extracted documents, PDF page count if applicable, and loader class name.
+
+    Raises:
+        InvalidDocumentError: If the file extension is unsupported.
+    """
     suffix = Path(filename).suffix.lower()
     loader = LoaderOrchestrator()
     if suffix.lstrip(".") not in loader.loaders:
@@ -38,6 +50,17 @@ def load_source(filename: str, content: bytes) -> tuple[list[Document], int | No
 
 
 def split_source(documents: list[Document]) -> list[Document]:
+    """Split documents and discard chunks without text.
+
+    Args:
+        documents: Extracted documents to split.
+
+    Returns:
+        Nonblank document chunks.
+
+    Raises:
+        InvalidDocumentError: If no nonblank chunks are extracted.
+    """
     chunks = get_splitter().split_documents(documents)
     if not chunks or not any(chunk.page_content.strip() for chunk in chunks):
         raise InvalidDocumentError("File contains no extractable text")
@@ -45,6 +68,18 @@ def split_source(documents: list[Document]) -> list[Document]:
 
 
 def load_chunks(filename: str, content: bytes) -> tuple[list[Document], int | None, str]:
+    """Load an uploaded file and split its text into chunks.
+
+    Args:
+        filename: Original filename used to select the loader.
+        content: Uploaded file bytes.
+
+    Returns:
+        Nonblank chunks, PDF page count if applicable, and loader class name.
+
+    Raises:
+        InvalidDocumentError: If the file type is unsupported or no text is found.
+    """
     documents, page_count, extractor = load_source(filename, content)
     return split_source(documents), page_count, extractor
 
@@ -64,6 +99,14 @@ class IngestionState(TypedDict, total=False):
 
 
 async def load_node(state: IngestionState) -> dict:
+    """Load the uploaded content from ingestion state.
+
+    Args:
+        state: State containing the uploaded filename and bytes.
+
+    Returns:
+        State updates for extracted documents, page count, and extractor.
+    """
     with log_operation(logger, "ingestion.load"):
         documents, page_count, extractor = await asyncio.to_thread(
             load_source, state["filename"], state["content"]
@@ -72,6 +115,18 @@ async def load_node(state: IngestionState) -> dict:
 
 
 async def chunk_node(state: IngestionState) -> dict:
+    """Split extracted documents in ingestion state.
+
+    Args:
+        state: State containing extracted documents.
+
+    Returns:
+        A state update containing nonblank chunks.
+
+    Raises:
+        RuntimeError: If documents are missing from the state.
+        InvalidDocumentError: If the documents produce no nonblank chunks.
+    """
     documents = state.get("documents")
     if documents is None:
         raise RuntimeError("Documents are missing from ingestion state")
@@ -82,6 +137,17 @@ async def chunk_node(state: IngestionState) -> dict:
 
 
 async def embed_node(state: IngestionState) -> dict:
+    """Embed the chunks in ingestion state.
+
+    Args:
+        state: State containing chunks to embed.
+
+    Returns:
+        A state update containing one vector per chunk.
+
+    Raises:
+        RuntimeError: If chunks are missing from the state.
+    """
     chunks = state.get("chunks")
     if chunks is None:
         raise RuntimeError("Chunks are missing from ingestion state")
@@ -89,6 +155,17 @@ async def embed_node(state: IngestionState) -> dict:
 
 
 async def index_node(state: IngestionState) -> dict:
+    """Store the uploaded original and its embedded chunks.
+
+    Args:
+        state: State containing upload data, chunks, vectors, and extractor.
+
+    Returns:
+        State updates with the stored document ID and chunk count.
+
+    Raises:
+        RuntimeError: If required indexing data is missing from the state.
+    """
     chunks = state.get("chunks")
     vectors = state.get("vectors")
     extractor = state.get("extractor")
@@ -127,6 +204,16 @@ workflow = workflow_builder.compile()
 async def ingest(
     filename: str, content: bytes, idempotency_key: str | None = None,
 ) -> tuple[UUID, int]:
+    """Ingest an upload, reusing an existing result for a matching key.
+
+    Args:
+        filename: Original uploaded filename.
+        content: Uploaded file bytes.
+        idempotency_key: Optional client key used to deduplicate the upload.
+
+    Returns:
+        The stored document ID and number of chunks.
+    """
     with log_operation(logger, "ingestion"):
         key = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest() if idempotency_key else None
         content_hash = await asyncio.to_thread(lambda: hashlib.sha256(content).hexdigest()) if key else None

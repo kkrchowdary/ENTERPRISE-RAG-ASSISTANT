@@ -12,6 +12,12 @@ from app.rag.retriever import as_candidate, bm25_rank, fuse
 
 
 def show(title: str, documents: list) -> None:
+    """Print a heading and short previews of ranked documents.
+
+    Args:
+        title: Heading for the results.
+        documents: Documents to display in rank order.
+    """
     print(f"\n=== {title} ({len(documents)}) ===")
     for rank, document in enumerate(documents, 1):
         source = document.metadata.get("source", "?")
@@ -19,6 +25,14 @@ def show(title: str, documents: list) -> None:
 
 
 async def main(question: str) -> None:
+    """Print each stage of hybrid retrieval for a question.
+
+    Args:
+        question: Search text used for semantic and lexical retrieval.
+
+    Raises:
+        ValueError: If the collection uses a different embedding model.
+    """
     settings = get_settings()
     embeddings = await asyncio.to_thread(get_embeddings)
     vector = await embeddings.aembed_query(question)

@@ -13,7 +13,14 @@ logger = logging.getLogger(__name__)
 
 @tool(response_format="content_and_artifact")
 async def search_documents(query: str) -> tuple[str, list[Document]]:
-    """Search uploaded documents for information relevant to a question."""
+    """Search uploaded documents for information relevant to a question.
+
+    Args:
+        query: Question or search text used to retrieve document chunks.
+
+    Returns:
+        A JSON description of the chunks and the original document objects.
+    """
     with log_operation(logger, "tool.document_search"):
         documents = await search(query)
         content = json.dumps([
@@ -35,7 +42,17 @@ async def current_time() -> str:
 
 @tool
 async def get_weather(city: str) -> str:
-    """Get current temperature and wind for a city using Open-Meteo."""
+    """Get current temperature and wind for a city using Open-Meteo.
+
+    Args:
+        city: City name, containing 1 to 100 characters after trimming.
+
+    Returns:
+        JSON containing the matched location, current weather, and units.
+
+    Raises:
+        ValueError: If the city is invalid or no location is found.
+    """
     with log_operation(logger, "tool.weather"):
         city = city.strip()
         if not city or len(city) > 100:

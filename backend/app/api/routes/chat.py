@@ -14,6 +14,17 @@ logger = logging.getLogger(__name__)
 
 
 def validated_question(request: ChatRequest) -> str:
+    """Return the stripped question or reject a blank request.
+
+    Args:
+        request: Chat request containing the question.
+
+    Returns:
+        The question with surrounding whitespace removed.
+
+    Raises:
+        HTTPException: If the question is blank.
+    """
     question = request.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be blank")
@@ -22,10 +33,27 @@ def validated_question(request: ChatRequest) -> str:
 
 @router.post("/chat", response_model=ChatResponse, response_model_exclude_unset=True)
 async def chat(request: ChatRequest) -> ChatResponse:
+    """Answer a validated chat request.
+
+    Args:
+        request: Chat request containing the question.
+
+    Returns:
+        The answer and its sources.
+    """
     return await answer_question(validated_question(request))
 
 
 async def stream_events(question: str, request: Request):
+    """Yield server-sent graph events until completion or disconnection.
+
+    Args:
+        question: Validated question to pass to the graph.
+        request: HTTP request used to detect client disconnection.
+
+    Yields:
+        Server-sent event strings, including completion or error events.
+    """
     start = time.perf_counter()
     logger.info("stream.started")
     events = None
@@ -75,6 +103,15 @@ async def stream_events(question: str, request: Request):
 
 @router.post("/chat/stream")
 async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
+    """Create a server-sent event stream for a chat question.
+
+    Args:
+        body: Chat request containing the question.
+        request: HTTP request used to detect client disconnection.
+
+    Returns:
+        A streaming response with caching and proxy buffering disabled.
+    """
     question = validated_question(body)
     return StreamingResponse(
         stream_events(question, request),

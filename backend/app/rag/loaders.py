@@ -12,18 +12,30 @@ from langchain_core.documents import Document
 
 class TextLoader:
     def __init__(self, file_path: str):
+        """Set the path of a text file to load.
+
+        Args:
+            file_path: Path to the input file.
+        """
         self.file_path = file_path
 
     def load(self) -> list[Document]:
+        """Read the file into one document with source metadata."""
         return [Document(page_content=Path(self.file_path).read_text(),
                         metadata={"source": self.file_path})]
 
 
 class CSVLoader:
     def __init__(self, file_path: str):
+        """Set the path of a CSV file to load.
+
+        Args:
+            file_path: Path to the input file.
+        """
         self.file_path = file_path
 
     def load(self) -> list[Document]:
+        """Return one document per CSV row with source and row metadata."""
         with open(self.file_path, newline="") as file:
             documents = []
             for index, row in enumerate(csv.DictReader(file)):
@@ -43,18 +55,30 @@ class CSVLoader:
 
 class DocxLoader:
     def __init__(self, file_path: str):
+        """Set the path of a DOCX file to load.
+
+        Args:
+            file_path: Path to the input file.
+        """
         self.file_path = file_path
 
     def load(self) -> list[Document]:
+        """Extract a DOCX file into one document with source metadata."""
         return [Document(page_content=docx2txt.process(self.file_path),
                             metadata={"source": self.file_path})]
 
 
 class UnstructuredLocalLoader:
     def __init__(self, file_path: str):
+        """Set the path of a Markdown, PPTX, or XLSX file to load.
+
+        Args:
+            file_path: Path to the input file.
+        """
         self.file_path = file_path
 
     def load(self) -> list[Document]:
+        """Partition the file and join its elements into one document."""
         suffix = Path(self.file_path).suffix.lower()
         if suffix == ".md":
             from unstructured.partition.md import partition_md
@@ -73,9 +97,15 @@ class PDFPlumberLoader:
     """Custom PDF loader using pdfplumber (mirrors services/file_parsers.py PDFParser)."""  
     
     def __init__(self, file_path: str):  
+        """Set the path of a PDF file to load.
+
+        Args:
+            file_path: Path to the input file.
+        """
         self.file_path = file_path  
     
     def load(self) -> list[Document]:
+        """Return one document per PDF page with zero-based page metadata."""
         docs = []  
         with pdfplumber.open(self.file_path) as pdf:  
             for i, page in enumerate(pdf.pages):  
@@ -89,9 +119,15 @@ class PDFPlumberLoader:
   
 class XLSLoader:
     def __init__(self, file_path: str):
+        """Set the path of an XLS workbook to load.
+
+        Args:
+            file_path: Path to the input file.
+        """
         self.file_path = file_path
 
     def load(self) -> list[Document]:
+        """Return one document per worksheet with tab-separated cell values."""
         workbook = xlrd.open_workbook(self.file_path)
         return [
             Document(
@@ -109,6 +145,7 @@ class LoaderOrchestrator:
     """Registry that maps file extensions to LangChain loaders."""  
   
     def __init__(self):  
+        """Initialize the registry with the supported file loaders."""
         self.loaders: dict[str, type] = {
             "pdf": PDFPlumberLoader,  
             "txt": TextLoader,  
@@ -121,10 +158,27 @@ class LoaderOrchestrator:
         }  
   
     def register(self, extensions: list[str], loader_cls: type) -> None:
+        """Register a loader class for each extension.
+
+        Args:
+            extensions: Extensions without leading dots, matched case-insensitively.
+            loader_cls: Class instantiated with a file path and providing ``load``.
+        """
         for ext in extensions:  
             self.loaders[ext.lower()] = loader_cls  
   
     def load_file(self, file_path: str) -> list[Document]:
+        """Load a file using the registered loader for its extension.
+
+        Args:
+            file_path: Path to the input file.
+
+        Returns:
+            Documents returned by the selected loader.
+
+        Raises:
+            ValueError: If no loader is registered for the extension.
+        """
         ext = Path(file_path).suffix.lstrip(".").lower()  
         loader_cls = self.loaders.get(ext)  
         if not loader_cls:  
@@ -132,15 +186,38 @@ class LoaderOrchestrator:
         return loader_cls(file_path).load()  
   
     def load_directory(self, dir_path: str) -> list[Document]:
+        """Load supported files recursively from a directory.
+
+        Args:
+            dir_path: Root directory to scan.
+
+        Returns:
+            Documents extracted from supported files.
+
+        Raises:
+            FileNotFoundError: If the directory does not exist.
+        """
         return RecursiveDirectoryLoader(dir_path, self).load()
 
 
 class RecursiveDirectoryLoader(BaseLoader):
     def __init__(self, directory: str | Path, orchestrator: LoaderOrchestrator | None = None):
+        """Configure a recursive directory loader.
+
+        Args:
+            directory: Root directory to scan.
+            orchestrator: Optional loader registry; a default registry is created
+                when omitted.
+        """
         self.directory = Path(directory)
         self.orchestrator = orchestrator or LoaderOrchestrator()
 
     def lazy_load(self) -> Iterator[Document]:
+        """Yield documents from supported files under the configured directory.
+
+        Raises:
+            FileNotFoundError: If the configured path is not a directory.
+        """
         if not self.directory.is_dir():
             raise FileNotFoundError(f"Document directory does not exist: {self.directory}")
         for path in self.directory.rglob("*"):

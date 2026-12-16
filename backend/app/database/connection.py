@@ -14,14 +14,22 @@ logger = logging.getLogger(__name__)
 
 @lru_cache
 def get_engine() -> AsyncEngine:
+    """Return the cached async engine for the configured database URL."""
     return create_async_engine(get_settings().database_url, pool_pre_ping=True)
 
 
 def get_session_factory() -> async_sessionmaker:
+    """Return a session factory that retains values after commit."""
     return async_sessionmaker(get_engine(), expire_on_commit=False)
 
 
 async def initialize_database() -> None:
+    """Initialize pgvector, tables, compatibility columns, and indexes.
+
+    Raises:
+        RuntimeError: If pgvector cannot be enabled or an expected foreign key
+            is missing.
+    """
     async with get_engine().begin() as connection:
         await connection.execute(text("SELECT pg_advisory_xact_lock(435981203014)"))
         installed = await connection.scalar(text(
@@ -75,4 +83,5 @@ async def initialize_database() -> None:
 
 
 async def dispose_database() -> None:
+    """Dispose of connections held by the cached database engine."""
     await get_engine().dispose()

@@ -8,6 +8,7 @@ from app.core.config import get_settings
 
 @lru_cache
 def get_embeddings() -> HuggingFaceEmbeddings:
+    """Return the cached embeddings model configured for the application."""
     return HuggingFaceEmbeddings(model_name=get_settings().embeddings_model)
 
 
@@ -18,6 +19,16 @@ class EmbeddingInputTooLong(ValueError):
 def validate_embedding_inputs(
     embeddings: HuggingFaceEmbeddings, documents: list[Document]
 ) -> None:
+    """Check that document chunks fit the embedding model's token limit.
+
+    Args:
+        embeddings: Model providing the tokenizer, prompt, and token limit.
+        documents: Chunks to validate before embedding.
+
+    Raises:
+        RuntimeError: If the model does not expose a usable tokenizer and limit.
+        EmbeddingInputTooLong: If a prompted chunk exceeds the token limit.
+    """
     # LangChain keeps the underlying SentenceTransformer in its private client.
     model = embeddings._client
     max_tokens = model.max_seq_length

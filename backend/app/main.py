@@ -13,6 +13,14 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """Initialize the database at startup and dispose it at shutdown.
+
+    Args:
+        app: FastAPI application whose lifespan is being managed.
+
+    Yields:
+        Control to the application while it serves requests.
+    """
     try:
         with log_operation(logger, "application.startup"):
             await initialize_database()
