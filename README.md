@@ -160,6 +160,33 @@ retry button while the page remains open.
 `POST /chat` accepts a question and returns an answer and a list of sources.
 Sources include a document ID so uploads with the same filename remain
 distinguishable.
+
+Both chat endpoints accept an optional `thread_id` (a random UUID v4). Reuse it
+for follow-ups and send only the new question:
+
+```powershell
+$thread = [guid]::NewGuid().ToString()
+$url = "http://localhost:8000/chat"
+Invoke-RestMethod $url -Method Post -ContentType "application/json" -Body (@{
+    thread_id = $thread; question = "What does the refund policy say?"
+} | ConvertTo-Json)
+Invoke-RestMethod $url -Method Post -ContentType "application/json" -Body (@{
+    thread_id = $thread; question = "Does it apply in Europe?"
+} | ConvertTo-Json)
+```
+
+The backend uses the last three completed turns by default: up to three
+questions and their three answers, plus the new question. `HISTORY_LIMIT`
+sets the number of completed turns, not individual messages.
+Omit `thread_id` for a stateless request. The browser uses one thread per open
+workspace; reloading the page starts a new chat. LangGraph creates its
+checkpoint tables in the configured PostgreSQL database at startup. On
+Windows, use the `--reload` command above so Uvicorn uses a selector event
+loop for async Psycopg. The
+turn limit is not a database retention policy: older checkpoints can
+still contain chat and tool data. Keep thread IDs private; the local API does
+not authenticate chat owners.
+
 `GET /health` checks that the API is running, not that Ollama is available.
 The weather tool sends the requested city to
 [Open-Meteo](https://open-meteo.com/en/terms) and requires internet access.

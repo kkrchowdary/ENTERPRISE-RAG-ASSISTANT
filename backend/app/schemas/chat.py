@@ -1,8 +1,9 @@
-from pydantic import BaseModel, Field
+from pydantic import UUID4, BaseModel, Field
 
 
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
+    thread_id: UUID4 | None = None
 
 
 class Source(BaseModel):

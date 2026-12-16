@@ -2,8 +2,12 @@ from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from sqlalchemy.engine import make_url
 
+from app.agents.graph import builder
 from app.api.routes import chat, documents, health
+from app.core.config import get_settings
 from app.core.logging import RequestLoggingMiddleware, configure_logging, log_operation
 from app.database.connection import dispose_database, initialize_database
 
@@ -13,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize the database at startup and dispose it at shutdown.
+    """Initialize the database and keep the chat checkpointer open while serving.
 
     Args:
         app: FastAPI application whose lifespan is being managed.
@@ -24,7 +28,14 @@ async def lifespan(app: FastAPI):
     try:
         with log_operation(logger, "application.startup"):
             await initialize_database()
-        yield
+            db_url = make_url(get_settings().database_url).set(drivername="postgresql")
+        async with AsyncPostgresSaver.from_conn_string(
+            db_url.render_as_string(hide_password=False)
+        ) as checkpointer:
+            with log_operation(logger, "chat.memory.setup"):
+                await checkpointer.setup()
+                app.state.chat_graph = builder.compile(checkpointer=checkpointer)
+            yield
     finally:
         with log_operation(logger, "application.shutdown"):
             await dispose_database()

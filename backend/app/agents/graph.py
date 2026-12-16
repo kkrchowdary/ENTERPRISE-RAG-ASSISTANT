@@ -1,14 +1,17 @@
 import json
 import logging
+import os
 from datetime import datetime
 
 from langchain.agents import create_agent
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 
-from app.agents.state import RAGState
+from app.agents.state import ChatMessage, RAGState
 from app.agents.tools import current_time, get_weather, search_documents
 from app.core.logging import log_operation
 from app.llm.model import get_chat_model
@@ -16,9 +19,30 @@ from app.llm.prompts import ANSWER_PROMPT, SYSTEM_PROMPT
 from app.schemas.chat import ChatResponse, Source
 from app.visualise import visualise_graph
 
+from dotenv import load_dotenv
+load_dotenv()
+
 NO_CONTEXT = "I could not find relevant information in the uploaded documents."
 logger = logging.getLogger(__name__)
 KNOWN_TOOLS = {"search_documents", "get_weather", "current_time"}
+
+HISTORY_TURN_LIMIT = int(os.getenv("HISTORY_LIMIT", 3))
+if HISTORY_TURN_LIMIT < 1:
+    raise ValueError("HISTORY_LIMIT must be a positive number of turns")
+
+
+def recent_history(history: list[ChatMessage]) -> list[ChatMessage]:
+    """Return the most recent chat history up to the defined turn limit.
+
+    Args:
+        history: Full chat history as a list of ChatMessage dictionaries.
+
+    Returns:
+        A list of the most recent ChatMessage dictionaries within the turn limit.
+    """
+    recent = history[-2 * HISTORY_TURN_LIMIT:]
+    # Older checkpoints may start with an answer left by the former message cap.
+    return recent[1:] if recent and recent[0]["role"] == "assistant" else recent
 
 
 class ReasoningFilter:
@@ -54,7 +78,7 @@ class ReasoningFilter:
                 continue
             keep = 0 if final else max(
                 (length for marker in markers for length in range(1, len(marker))
-                 if self.pending.endswith(marker[:length])),
+                    if self.pending.endswith(marker[:length])),
                 default=0,
             )
             if self.closing is None:
@@ -86,8 +110,9 @@ async def rag_agent(state: RAGState) -> dict:
             ),
         )
         tool_messages: list[ToolMessage] = []
+        question: ChatMessage = {"role": "user", "content": state["question"]}
         async for mode, update in agent.astream(
-            {"messages": [{"role": "user", "content": state["question"]}]},
+            {"messages": [*recent_history(state.get("history", [])), question]},
             {"recursion_limit": 20},
             stream_mode=["messages", "updates"],
         ):
@@ -167,10 +192,11 @@ async def generate_answer(state: RAGState) -> dict:
         if not state["has_context"]:
             logger.info("answer.no_context")
             writer({"type": "token", "text": NO_CONTEXT})
-            return {"response": ChatResponse(answer=NO_CONTEXT, sources=[])}
+            return complete_turn(state, ChatResponse(answer=NO_CONTEXT, sources=[]))
         prompt = ANSWER_PROMPT.format_messages(
             current_datetime=datetime.now().astimezone().isoformat(),
             question=state["question"],
+            history=recent_history(state.get("history", [])),
             tool_results=json.dumps(state["tool_results"], ensure_ascii=False),
         )
         reasoning_filter = ReasoningFilter()
@@ -190,7 +216,16 @@ async def generate_answer(state: RAGState) -> dict:
         answer = "".join(parts)
         if not answer.strip():
             raise RuntimeError("The chat model returned no answer")
-        return {"response": ChatResponse(answer=answer, sources=state["sources"])}
+        return complete_turn(state, ChatResponse(answer=answer, sources=state["sources"]))
+
+
+def complete_turn(state: RAGState, response: ChatResponse) -> RAGState:
+    history: list[ChatMessage] = [
+        *state.get("history", []),
+        {"role": "user", "content": state["question"]},
+        {"role": "assistant", "content": response.answer},
+    ]
+    return {"response": response, "history": recent_history(history)}
 
 
 builder = StateGraph(RAGState)
@@ -203,15 +238,19 @@ graph = builder.compile()
 visualise_graph("chat", graph.get_graph())
 
 
-async def answer_question(question: str) -> ChatResponse:
+async def answer_question(
+    question: str, workflow: CompiledStateGraph = graph, config: RunnableConfig | None = None
+) -> ChatResponse:
     """Run the chat graph for a question and return its response.
 
     Args:
         question: User question passed to the graph.
+        workflow: Stateless or checkpointed chat graph.
+        config: Optional thread configuration for checkpointed chat.
 
     Returns:
         The graph's answer and sources.
     """
     with log_operation(logger, "chat.workflow"):
-        result = await graph.ainvoke({"question": question})
+        result = await workflow.ainvoke({"question": question}, config)
         return result["response"]

@@ -154,12 +154,13 @@ export async function uploadDocument(
 
 export async function streamChat(
   question: string,
+  threadId: string,
   onEvent: (event: ChatStreamEvent) => void,
 ): Promise<void> {
   const response = await request("/api/chat/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, thread_id: threadId }),
   });
   if (!response.ok) throw await responseError(response);
   if (!response.body) throw new Error("The chat response did not include a stream.");

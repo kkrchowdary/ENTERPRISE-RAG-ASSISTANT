@@ -5,6 +5,8 @@ import time
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from langchain_core.runnables import RunnableConfig
+from langgraph.graph.state import CompiledStateGraph
 
 from app.agents.graph import answer_question, graph
 from app.schemas.chat import ChatRequest, ChatResponse
@@ -31,24 +33,37 @@ def validated_question(request: ChatRequest) -> str:
     return question
 
 
+def chat_workflow(
+    body: ChatRequest, request: Request
+) -> tuple[CompiledStateGraph, RunnableConfig | None]:
+    if body.thread_id is None:
+        return graph, None
+    config: RunnableConfig = {"configurable": {"thread_id": str(body.thread_id)}}
+    return request.app.state.chat_graph, config
+
+
 @router.post("/chat", response_model=ChatResponse, response_model_exclude_unset=True)
-async def chat(request: ChatRequest) -> ChatResponse:
+async def chat(body: ChatRequest, request: Request) -> ChatResponse:
     """Answer a validated chat request.
 
     Args:
-        request: Chat request containing the question.
+        body: Chat request containing the question and optional thread ID.
+        request: HTTP request used to access the checkpointed workflow.
 
     Returns:
         The answer and its sources.
     """
-    return await answer_question(validated_question(request))
+    question = validated_question(body)
+    workflow, config = chat_workflow(body, request)
+    return await answer_question(question, workflow, config)
 
 
-async def stream_events(question: str, request: Request):
+async def stream_events(question: str, body: ChatRequest, request: Request):
     """Yield server-sent graph events until completion or disconnection.
 
     Args:
         question: Validated question to pass to the graph.
+        body: Chat request containing the optional thread ID.
         request: HTTP request used to detect client disconnection.
 
     Yields:
@@ -58,7 +73,8 @@ async def stream_events(question: str, request: Request):
     logger.info("stream.started")
     events = None
     try:
-        events = graph.astream({"question": question}, stream_mode="custom")
+        workflow, config = chat_workflow(body, request)
+        events = workflow.astream({"question": question}, config, stream_mode="custom")
         async for event in events:
             if await request.is_disconnected():
                 logger.info("stream.disconnected", extra={
@@ -114,7 +130,7 @@ async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
     """
     question = validated_question(body)
     return StreamingResponse(
-        stream_events(question, request),
+        stream_events(question, body, request),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

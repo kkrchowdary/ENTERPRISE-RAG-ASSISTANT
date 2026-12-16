@@ -70,6 +70,7 @@ function validateFile(file: File): string | null {
 export default function Workspace() {
   const [documents, setDocuments] = useState<UploadedDocument[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [threadId] = useState(() => crypto.randomUUID());
   const [draft, setDraft] = useState("");
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -177,7 +178,7 @@ export default function Workspace() {
     setIsStreaming(true);
 
     try {
-      await streamChat(text, (event: ChatStreamEvent) => {
+      await streamChat(text, threadId, (event: ChatStreamEvent) => {
         if (event.type === "token") {
           updateAssistant(assistantId, (message) => ({
             ...message,
