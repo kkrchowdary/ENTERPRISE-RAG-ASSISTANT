@@ -104,6 +104,7 @@ async def rag_agent(state: RAGState) -> dict:
         writer = get_stream_writer()
         agent = create_agent(
             model=get_chat_model(),
+            # checkpointer=get_checkpointer(),
             tools=[search_documents, get_weather, current_time],
             system_prompt=SYSTEM_PROMPT.format(
                 current_datetime=datetime.now().astimezone().isoformat()
