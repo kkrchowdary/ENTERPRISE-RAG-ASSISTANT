@@ -10,14 +10,14 @@ from app import visualise
 @pytest.mark.asyncio
 async def test_follow_up_uses_last_three_complete_turns_for_both_models(monkeypatch):
     monkeypatch.setattr(visualise, "visualise_graph", lambda *_: None)
-    from app.agents import graph as chat_graph
+    from app.chat import graph as chat_graph
 
     searches: list[list[str]] = []
     answer_prompts: list[list[str]] = []
 
     class Agent:
         async def astream(self, inputs, *_args, **_kwargs):
-            searches.append([message["content"] for message in inputs["messages"]])
+            searches.append([message.text for message in inputs["messages"]])
             yield "updates", {"tools": {"messages": [
                 ToolMessage(content="Test context", name="current_time", tool_call_id="test"),
             ]}}

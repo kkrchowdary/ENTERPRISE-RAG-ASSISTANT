@@ -6,9 +6,12 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph.state import CompiledStateGraph
 
-from app.agents.graph import answer_question, graph
+from app.chat.graph import answer_question, builder, graph
+from app.chat.lock import chat_lock
+from app.core.logging import error_details
 from app.schemas.chat import ChatRequest, ChatResponse
 
 router = APIRouter()
@@ -34,12 +37,14 @@ def validated_question(request: ChatRequest) -> str:
 
 
 def chat_workflow(
-    body: ChatRequest, request: Request
+    body: ChatRequest, checkpointer: AsyncPostgresSaver | None
 ) -> tuple[CompiledStateGraph, RunnableConfig | None]:
     if body.thread_id is None:
         return graph, None
+    if checkpointer is None:
+        raise RuntimeError("Threaded chat requires a checkpointer")
     config: RunnableConfig = {"configurable": {"thread_id": str(body.thread_id)}}
-    return request.app.state.chat_graph, config
+    return builder.compile(checkpointer=checkpointer), config
 
 
 @router.post("/chat", response_model=ChatResponse, response_model_exclude_unset=True)
@@ -54,8 +59,9 @@ async def chat(body: ChatRequest, request: Request) -> ChatResponse:
         The answer and its sources.
     """
     question = validated_question(body)
-    workflow, config = chat_workflow(body, request)
-    return await answer_question(question, workflow, config)
+    async with chat_lock(body.thread_id, request.app) as checkpointer:
+        workflow, config = chat_workflow(body, checkpointer)
+        return await answer_question(question, workflow, config)
 
 
 async def stream_events(question: str, body: ChatRequest, request: Request):
@@ -73,15 +79,23 @@ async def stream_events(question: str, body: ChatRequest, request: Request):
     logger.info("stream.started")
     events = None
     try:
-        workflow, config = chat_workflow(body, request)
-        events = workflow.astream({"question": question}, config, stream_mode="custom")
-        async for event in events:
-            if await request.is_disconnected():
-                logger.info("stream.disconnected", extra={
-                    "duration_ms": round((time.perf_counter() - start) * 1000, 2)
-                })
-                return
-            yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+        async with chat_lock(body.thread_id, request.app) as checkpointer:
+            try:
+                workflow, config = chat_workflow(body, checkpointer)
+                events = workflow.astream({"question": question}, config, stream_mode="custom")
+                async for event in events:
+                    if await request.is_disconnected():
+                        logger.info("stream.disconnected", extra={
+                            "duration_ms": round((time.perf_counter() - start) * 1000, 2)
+                        })
+                        return
+                    yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+            finally:
+                if events is not None:
+                    close = getattr(events, "aclose", None)
+                    if close is None:
+                        raise TypeError("Chat event stream cannot be closed")
+                    await close()
         if not await request.is_disconnected():
             logger.info("stream.completed", extra={
                 "duration_ms": round((time.perf_counter() - start) * 1000, 2)
@@ -104,17 +118,10 @@ async def stream_events(question: str, body: ChatRequest, request: Request):
     except Exception as exc:
         logger.error("stream.failed", extra={
             "duration_ms": round((time.perf_counter() - start) * 1000, 2),
-            "error_type": type(exc).__name__,
+            **error_details(exc),
         })
         if not await request.is_disconnected():
             yield 'event: error\ndata: {"type":"error","message":"Chat failed; check server logs."}\n\n'
-    finally:
-        if events is not None:
-            try:
-                await events.aclose()
-            except Exception as exc:
-                logger.error("stream.cleanup_failed", extra={"error_type": type(exc).__name__})
-                raise
 
 
 @router.post("/chat/stream")

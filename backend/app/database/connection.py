@@ -6,7 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
-from app.database.indexes import create_indexes
+from app.database.indexes import INDEX_LOCK_KEY, create_indexes
 from app.database.models import Base
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,9 @@ async def initialize_database() -> None:
             is missing.
     """
     async with get_engine().begin() as connection:
-        await connection.execute(text("SELECT pg_advisory_xact_lock(435981203014)"))
+        await connection.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"), {"key": INDEX_LOCK_KEY}
+        )
         installed = await connection.scalar(text(
             "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')"
         ))

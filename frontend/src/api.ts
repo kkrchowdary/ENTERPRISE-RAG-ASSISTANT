@@ -168,11 +168,13 @@ export async function streamChat(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let completed = false;
 
   const dispatch = (block: string) => {
     const event = parseSseBlock(block);
     if (!event) return;
     if (event.type === "error") throw new Error(event.message);
+    if (event.type === "done") completed = true;
     onEvent(event);
   };
 
@@ -189,6 +191,7 @@ export async function streamChat(
 
     buffer += decoder.decode();
     if (buffer.trim()) dispatch(buffer);
+    if (!completed) throw new Error("The chat stream ended before the answer completed.");
   } finally {
     reader.releaseLock();
   }

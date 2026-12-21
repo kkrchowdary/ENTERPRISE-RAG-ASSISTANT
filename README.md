@@ -161,6 +161,13 @@ retry button while the page remains open.
 Sources include a document ID so uploads with the same filename remain
 distinguishable.
 
+`POST /indexes` creates the existing HNSW search index, and `DELETE /indexes`
+removes it without deleting documents. Both operations are unauthenticated;
+restrict API access to trusted clients. Removing the index can slow searches,
+and startup recreates it. Index builds and removals run concurrently with normal
+database access. A later create or startup repairs an invalid index left by a
+failed build; startup may block writes while rebuilding it.
+
 Both chat endpoints accept an optional `thread_id` (a random UUID v4). Reuse it
 for follow-ups and send only the new question:
 
@@ -186,6 +193,11 @@ loop for async Psycopg. The
 turn limit is not a database retention policy: older checkpoints can
 still contain chat and tool data. Keep thread IDs private; the local API does
 not authenticate chat owners.
+Requests sharing a thread ID are serialized across backend processes. Each active
+threaded request uses one dedicated checkpoint connection until its answer
+finishes. Its lock and checkpoints share that connection, so losing it prevents
+further checkpoint writes. Each backend process permits up to 15 concurrent
+checkpoint connections.
 
 `GET /health` checks that the API is running, not that Ollama is available.
 The weather tool sends the requested city to

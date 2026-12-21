@@ -6,3 +6,4 @@ loaded_documents-*.json
 backend/chunks_preview.json
 .playwright-mcp/
 .open-design/
+.mcp.json

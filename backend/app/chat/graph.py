@@ -5,14 +5,14 @@ from datetime import datetime
 
 from langchain.agents import create_agent
 from langchain_core.documents import Document
-from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, AnyMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from app.agents.state import ChatMessage, RAGState
-from app.agents.tools import current_time, get_weather, search_documents
+from app.chat.state import ChatMessage, RAGState
+from app.chat.tools import current_time, get_weather, search_documents
 from app.core.logging import log_operation
 from app.llm.model import get_chat_model
 from app.llm.prompts import ANSWER_PROMPT, SYSTEM_PROMPT
@@ -104,16 +104,20 @@ async def rag_agent(state: RAGState) -> dict:
         writer = get_stream_writer()
         agent = create_agent(
             model=get_chat_model(),
-            # checkpointer=get_checkpointer(),
             tools=[search_documents, get_weather, current_time],
             system_prompt=SYSTEM_PROMPT.format(
                 current_datetime=datetime.now().astimezone().isoformat()
             ),
         )
         tool_messages: list[ToolMessage] = []
-        question: ChatMessage = {"role": "user", "content": state["question"]}
+        messages: list[AnyMessage] = [
+            HumanMessage(content=message["content"])
+            if message["role"] == "user" else AIMessage(content=message["content"])
+            for message in recent_history(state.get("history", []))
+        ]
+        messages.append(HumanMessage(content=state["question"]))
         async for mode, update in agent.astream(
-            {"messages": [*recent_history(state.get("history", [])), question]},
+            {"messages": messages},
             {"recursion_limit": 20},
             stream_mode=["messages", "updates"],
         ):
@@ -124,6 +128,8 @@ async def rag_agent(state: RAGState) -> dict:
                     if isinstance(reasoning, str) and reasoning:
                         writer({"type": "reasoning", "stage": "agent", "text": reasoning})
                 continue
+            if not isinstance(update, dict):
+                continue
             for node in update.values():
                 for message in node.get("messages", []):
                     if isinstance(message, AIMessage):
@@ -133,12 +139,15 @@ async def rag_agent(state: RAGState) -> dict:
                             writer({"type": "tool_start", "tool": call["name"]})
                     elif isinstance(message, ToolMessage):
                         if message.status == "error":
+                            name = message.name if message.name in KNOWN_TOOLS else "unknown"
+                            logger.error("agent.tool_failed", extra={"tool": name})
                             raise RuntimeError(f"Tool failed: {message.name}")
                         name = message.name if message.name in KNOWN_TOOLS else "unknown"
                         logger.info("agent.tool_completed", extra={"tool": name})
                         writer({"type": "tool_end", "tool": message.name})
                         tool_messages.append(message)
         if not tool_messages:
+            logger.error("agent.no_tool_called")
             raise RuntimeError("The chat model did not call a tool")
         documents = [
             document
@@ -216,6 +225,7 @@ async def generate_answer(state: RAGState) -> dict:
             writer({"type": "token", "text": text})
         answer = "".join(parts)
         if not answer.strip():
+            logger.error("answer.empty")
             raise RuntimeError("The chat model returned no answer")
         return complete_turn(state, ChatResponse(answer=answer, sources=state["sources"]))
 

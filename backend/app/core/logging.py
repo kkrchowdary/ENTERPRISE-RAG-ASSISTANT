@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import logging.handlers
+import re
 import sys
 import time
 from contextlib import contextmanager
@@ -10,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 from starlette.datastructures import MutableHeaders
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -37,7 +39,7 @@ class JsonFormatter(logging.Formatter):
         "request_id", "method", "route", "status_code", "duration_ms",
         "completed", "error_type", "chunk_count", "candidate_count",
         "semantic_count", "lexical_count", "source_count", "size_bytes",
-        "tool", "reason",
+        "tool", "reason", "error_cause", "errno", "sqlstate",
     )
 
     def format(self, record: logging.LogRecord) -> str:
@@ -117,6 +119,25 @@ def configure_logging() -> None:
         server_logger.addFilter(SafeServerErrorFilter())
 
 
+def error_details(exc: Exception) -> dict:
+    details = {"error_type": type(exc).__name__}
+    seen = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if current is not exc:
+            details["error_cause"] = type(current).__name__
+        if isinstance(current, httpx.HTTPStatusError):
+            details["status_code"] = current.response.status_code
+        if isinstance(current, OSError) and isinstance(current.errno, int):
+            details["errno"] = current.errno
+        sqlstate = getattr(current, "sqlstate", None)
+        if isinstance(sqlstate, str) and re.fullmatch(r"[0-9A-Z]{5}", sqlstate):
+            details["sqlstate"] = sqlstate
+        current = current.__cause__ or current.__context__
+    return details
+
+
 @contextmanager
 def log_operation(logger: logging.Logger, name: str):
     """Log the start and outcome of a timed operation.
@@ -140,7 +161,7 @@ def log_operation(logger: logging.Logger, name: str):
     except Exception as exc:
         logger.error("%s.failed", name, extra={
             "duration_ms": round((time.perf_counter() - start) * 1000, 2),
-            "error_type": type(exc).__name__,
+            **error_details(exc),
         })
         raise
     else:
