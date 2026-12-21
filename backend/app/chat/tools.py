@@ -1,8 +1,8 @@
 import json
 import logging
 from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import httpx
 from langchain_core.documents import Document
 from langchain_core.tools import tool
 
@@ -34,15 +34,25 @@ async def search_documents(query: str) -> tuple[str, list[Document]]:
 
 
 @tool
-async def current_time() -> str:
-    """Get the current server date and time with timezone."""
+async def current_time(timezone: str | None = None) -> str:
+    """Get the current date and time in an IANA timezone, or the server timezone.
+
+    Args:
+        timezone: Optional IANA timezone, such as UTC or Asia/Kolkata.
+    """
     with log_operation(logger, "tool.current_time"):
-        return datetime.now().astimezone().isoformat()
+        if timezone is None:
+            return datetime.now().astimezone().isoformat()
+        try:
+            zone = ZoneInfo(timezone)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"Invalid IANA timezone: {timezone}") from exc
+        return datetime.now(zone).isoformat()
 
 
 @tool
 async def get_weather(city: str) -> str:
-    """Get current temperature and wind for a city using Open-Meteo.
+    """Get current temperature and wind for a city using the weather MCP server.
 
     Args:
         city: City name, containing 1 to 100 characters after trimming.
@@ -50,38 +60,20 @@ async def get_weather(city: str) -> str:
     Returns:
         JSON containing the matched location, current weather, and units.
 
-    Raises:
-        ValueError: If the city is invalid or no location is found.
     """
     with log_operation(logger, "tool.weather"):
-        city = city.strip()
-        if not city or len(city) > 100:
-            raise ValueError("City must contain 1 to 100 characters")
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(
-                "https://geocoding-api.open-meteo.com/v1/search",
-                params={"name": city, "count": 1},
-            )
-            response.raise_for_status()
-            locations = response.json().get("results", [])
-            if not locations:
-                raise ValueError(f"No location found for {city}")
-            location = locations[0]
-            response = await client.get(
-                "https://api.open-meteo.com/v1/forecast",
-                params={
-                    "latitude": location["latitude"],
-                    "longitude": location["longitude"],
-                    "current": "temperature_2m,wind_speed_10m",
-                    "timezone": "auto",
-                },
-            )
-            response.raise_for_status()
-            forecast = response.json()
-        return json.dumps({
-            "location": location["name"],
-            "country": location.get("country"),
-            "timezone": forecast["timezone"],
-            "current": forecast["current"],
-            "units": forecast["current_units"],
-        })
+        from app.chat.weather_client import call_weather
+        return await call_weather("get_weather", {"city": city})
+
+
+@tool
+async def get_weather_forecast(city: str, days: int = 3) -> str:
+    """Get a daily weather forecast for a city for 1 to 7 days.
+
+    Args:
+        city: City name, containing 1 to 100 characters after trimming.
+        days: Number of forecast days, including today, from 1 to 7.
+    """
+    with log_operation(logger, "tool.weather_forecast"):
+        from app.chat.weather_client import call_weather
+        return await call_weather("get_weather_forecast", {"city": city, "days": days})

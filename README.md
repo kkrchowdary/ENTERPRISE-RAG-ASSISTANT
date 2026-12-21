@@ -7,7 +7,86 @@ similarity with BM25 using reciprocal-rank fusion, then reranks the candidates
 with a local cross-encoder. Answers include source filenames and PDF page
 numbers (zero-based).
 
+## Docker
+
+The Compose setup builds the backend and frontend and starts Redis. It does not
+provision PostgreSQL/pgvector or Ollama. The backend creates tables and writes
+to your existing database. Install Docker Desktop and pull the Ollama model first.
+
+On Docker Desktop, use `host.docker.internal` instead of `localhost` in the
+database URL. PostgreSQL and Ollama must accept connections from the Docker
+network; configure their listening interfaces and firewall rules accordingly.
+Restrict access to trusted clients. On Linux, configure an equivalent reachable
+host address. The database must already exist and permit schema creation as
+described below.
+
+From the repository root in PowerShell, set the database URL in your environment
+and start the services:
+
+```powershell
+# Example format: postgresql+asyncpg://USER:PASSWORD@host.docker.internal:5432/rag
+$env:DATABASE_URL = Read-Host "Database URL"
+docker compose up --build -d
+docker compose logs -f backend
+```
+
+URL-encode special characters in credentials. Do not commit credentials.
+Set `OLLAMA_BASE_URL` if the default
+`http://host.docker.internal:11434` is not reachable, and set
+`OLLAMA_CHAT_MODEL` if needed. Other model and Redis options can be set using
+the names in `backend/.env.example`; Compose does not read that file
+automatically. Langfuse Lite tracing is disabled in this container setup.
+
+Open `http://127.0.0.1:8080`. Nginx serves the frontend and proxies `/api/`
+to the backend, including streaming responses. The backend is not published
+directly. The app has no authentication; this setup binds the frontend to
+localhost and is not a production security boundary.
+
+New uploaded originals and downloaded Hugging Face models use Docker named
+volumes. Existing host-side originals remain where they are; database paths to
+them are host-specific and are not migrated. `docker compose down` stops the
+services without deleting the volumes. Avoid `docker compose down -v` unless
+you intend to delete those volumes.
+
 ## Setup
+
+### Optional PostgreSQL container on Windows
+
+If PostgreSQL is not installed locally, install and start Docker Desktop first.
+The separate Compose file starts PostgreSQL 19 with pgvector and stores its
+data in a version-specific named volume. It does not replace an existing
+PostgreSQL server; port 5432 must be free.
+
+If you previously used the PostgreSQL 16 container, its `postgres_data` volume
+is preserved but is not migrated or used by PostgreSQL 19. Back up and migrate
+any data you need before switching; PostgreSQL major versions cannot use each
+other's data files directly.
+
+From the repository root in PowerShell:
+
+```powershell
+$password = Read-Host "New PostgreSQL password" -AsSecureString
+$env:POSTGRES_PASSWORD = [System.Net.NetworkCredential]::new("", $password).Password
+docker compose -f docker-compose.postgres.yml up -d --wait
+```
+
+Set `DATABASE_URL` in `backend/.env` to
+`postgresql+asyncpg://postgres:YOUR_PASSWORD@localhost:5432/rag`, using the
+same password and URL-encoding special characters. Start the backend from the
+`backend` directory as described below. The password only initializes a new
+volume; changing it later does not change an existing database password.
+Do not commit passwords or remove the volume unless you intend to delete its
+database.
+
+For the containerized backend instead, start PostgreSQL first using the command
+above. Then use both Compose files and set `DATABASE_URL` to
+`postgresql+asyncpg://postgres:YOUR_PASSWORD@postgres:5432/rag` before starting
+the application:
+
+```powershell
+$env:DATABASE_URL = Read-Host "Container database URL"
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build -d
+```
 
 Use Python 3.12, a local PostgreSQL server with
 [pgvector installed](https://github.com/pgvector/pgvector#installation), and
@@ -42,7 +121,8 @@ model and the first search downloads the reranker from Hugging Face. Defaults:
 a small English model producing 384-dimensional vectors;
 [`cross-encoder/ms-marco-MiniLM-L6-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2)
 for reranking; and [`qwen3:4b`](https://ollama.com/library/qwen3:4b), a 2.5 GB
-quantized chat model. Qwen thinking is enabled. Speed and quality depend on
+quantized chat model. Qwen thinking is disabled to reduce latency, which may
+reduce answer quality on complex questions. Speed and quality depend on
 the hardware and documents.
 
 To inspect retrieval and a generated answer, first index documents using
@@ -56,7 +136,10 @@ python -m app.rag.retriever_demo "What skills are mentioned?"
 The standalone demo uses vector search only and prints the text, metadata,
 query plan, and answer. PostgreSQL chooses whether to use the HNSW
 index; check the printed query plan.
-No MCP server is configured, so the backend does not enable an MCP adapter.
+The weather tools call a local FastMCP server over stdio. The backend starts a
+short-lived server process for each weather request. Document search and time
+remain local LangChain tools. Weather requests send city names or coordinates to
+Open-Meteo.
 Document extraction runs locally using `pdfplumber`, `docx2txt`, `xlrd`,
 Python's text/CSV support, and Unstructured's local format-specific partitioners.
 It does not require the sunset `langchain-community` package.
@@ -104,6 +187,62 @@ chunks are rejected before indexing rather than silently truncated. Reduce
 `chunk_overlap` is smaller, and re-upload the document. BM25 reads and scores
 all chunks in the collection per search. An HNSW index is created for pgvector;
 PostgreSQL decides whether to use it.
+
+## Weather, caching, and LLM observability
+
+The FastMCP server exposes city-based current weather and daily forecasts, plus
+an hourly coordinate-based `get_forecast` tool. Weather GET requests retry
+transient failures up to three times. The local time tool accepts an optional
+IANA timezone such as `Asia/Kolkata`. To use the MCP server with another stdio
+client, run `.\.venv\Scripts\python -m app.weather_mcp` from `backend`.
+
+Redis is optional. With Docker installed, start the local, non-persistent Redis
+8 instance using `docker compose up -d redis` from the repository root. It
+binds only to `127.0.0.1:6379`; check for existing services before starting it.
+Set `LLM_CACHE_ENABLED=true` and optionally `LLM_CACHE_TTL_SECONDS` in the
+backend `.env` to enable LangChain's exact Redis LLM cache. Cached prompts and
+responses may contain sensitive text. This cache is shared by clients of the
+configured Redis instance and is not an authorization boundary.
+**LangChain does not cache streamed calls:** the chat agent and streamed
+answer generation therefore do not use this cache. It applies to supported
+non-streaming model calls. The default expiry is 300 seconds.
+
+Set `CHAT_RATE_LIMIT_PER_MINUTE` to a positive number to enable a Redis-backed,
+per-peer limit on both chat endpoints. The default `0` disables it. Redis
+failures reject requests with HTTP 503; exceeding the limit returns HTTP 429.
+The limit uses the direct peer address, not `X-Forwarded-For`; behind a proxy,
+clients may share a limit. It is not a substitute for authentication.
+
+For local traces, start Langfuse Lite in a separate terminal, for example:
+
+```powershell
+$env:DO_NOT_TRACK="1"
+uvx langfuse-lite serve
+```
+
+Set `LANGFUSE_ENABLED=true` in the backend `.env`, then restart the backend.
+The integration only accepts a loopback HTTP endpoint and records prompts,
+retrieved content, tool results and responses. Lite stores traces locally in
+`.langfuse`; it has no authentication or access control and is for development,
+not production. Protect its port and files, especially on shared machines.
+Traces include available usage and latency data; token usage and cost depend
+on the model and configured pricing. Ollama does not provide an automatic
+monetary cost here. Langfuse Lite does not provide the full Langfuse dashboard.
+
+To evaluate existing answers, install `backend/requirements-eval.txt` in the
+backend environment. Create a JSONL file with one object per line containing
+`user_input`, `response`, `reference`, and `retrieved_contexts` (a nonempty
+array of strings). Use real, reviewed references and the actual retrieved
+contexts. From `backend`, run:
+
+```powershell
+.\.venv\Scripts\python -m app.evaluate path\to\evaluation.jsonl
+```
+
+The command reports mean Ragas faithfulness and context recall using the
+configured local Ollama model as judge. It does not generate answers or
+references. A model capable of following the evaluation prompts is required;
+judge errors fail the run. The dataset may contain sensitive content.
 
 ## API
 
@@ -219,11 +358,12 @@ status remains 200. Client disconnects cancel the workflow.
 curl.exe -N -H "Content-Type: application/json" -d '{"question":"What time is it?"}' http://localhost:8000/chat/stream
 ```
 
-Model reasoning is streamed to clients and can contain sensitive document
-content or unverified statements. Only enable access for trusted users.
-The agent selects tools first, then a separate model call streams the final
-answer and its reasoning, which adds latency compared with one model call.
-Models that do not emit separate reasoning content produce no reasoning events.
+The agent selects the tools needed for each question rather than always
+searching documents and checking the time. A separate model call then streams
+the final answer, which adds latency compared with one model call. Thinking is
+disabled by default, so reasoning events are not expected; clients still accept
+them if a model emits them. Reasoning can contain sensitive document content or
+unverified statements. Only enable access for trusted users.
 Qwen3 4B supports Ollama streaming and tool calling.
 
 Uploaded originals are retained under generated UUID filenames in

@@ -31,4 +31,10 @@ xlrd
 pytest
 pytest-asyncio>=0.24
 httpx
+redis>=5
+fastmcp>=4,<5
+langchain-redis
+langfuse>=5,<6
+tzdata
 xlwt
+ragas>=0.4,<0.5

@@ -7,3 +7,5 @@ backend/chunks_preview.json
 .playwright-mcp/
 .open-design/
 .mcp.json
+# Langfuse Lite stores traces, including prompts and responses, locally.
+.langfuse/

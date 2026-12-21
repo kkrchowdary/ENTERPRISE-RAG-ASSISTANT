@@ -12,7 +12,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from app.chat.state import ChatMessage, RAGState
-from app.chat.tools import current_time, get_weather, search_documents
+from app.chat.tools import current_time, get_weather, get_weather_forecast, search_documents
 from app.core.logging import log_operation
 from app.llm.model import get_chat_model
 from app.llm.prompts import ANSWER_PROMPT, SYSTEM_PROMPT
@@ -24,7 +24,7 @@ load_dotenv()
 
 NO_CONTEXT = "I could not find relevant information in the uploaded documents."
 logger = logging.getLogger(__name__)
-KNOWN_TOOLS = {"search_documents", "get_weather", "current_time"}
+KNOWN_TOOLS = {"search_documents", "get_weather", "get_weather_forecast", "current_time"}
 
 HISTORY_TURN_LIMIT = int(os.getenv("HISTORY_LIMIT", 3))
 if HISTORY_TURN_LIMIT < 1:
@@ -104,10 +104,10 @@ async def rag_agent(state: RAGState) -> dict:
         writer = get_stream_writer()
         agent = create_agent(
             model=get_chat_model(),
-            tools=[search_documents, get_weather, current_time],
+            tools=[search_documents, get_weather, get_weather_forecast, current_time],
             system_prompt=SYSTEM_PROMPT.format(
                 current_datetime=datetime.now().astimezone().isoformat()
-            ),
+            ) + " Use get_weather_forecast for future daily weather forecasts.",
         )
         tool_messages: list[ToolMessage] = []
         messages: list[AnyMessage] = [
@@ -180,7 +180,8 @@ async def rag_agent(state: RAGState) -> dict:
             ],
             "sources": source_models,
             "has_context": bool(documents) or any(
-                message.name in {"get_weather", "current_time"} for message in tool_messages
+                message.name in {"get_weather", "get_weather_forecast", "current_time"}
+                for message in tool_messages
             ),
         }
 

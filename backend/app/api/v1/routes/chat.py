@@ -12,6 +12,7 @@ from langgraph.graph.state import CompiledStateGraph
 from app.chat.graph import answer_question, builder, graph
 from app.chat.lock import chat_lock
 from app.core.logging import error_details
+from app.core.tracing import tracing_config
 from app.schemas.chat import ChatRequest, ChatResponse
 
 router = APIRouter()
@@ -61,6 +62,7 @@ async def chat(body: ChatRequest, request: Request) -> ChatResponse:
     question = validated_question(body)
     async with chat_lock(body.thread_id, request.app) as checkpointer:
         workflow, config = chat_workflow(body, checkpointer)
+        config = tracing_config(config, getattr(request.app.state, "tracing_public_key", None))
         return await answer_question(question, workflow, config)
 
 
@@ -82,6 +84,7 @@ async def stream_events(question: str, body: ChatRequest, request: Request):
         async with chat_lock(body.thread_id, request.app) as checkpointer:
             try:
                 workflow, config = chat_workflow(body, checkpointer)
+                config = tracing_config(config, getattr(request.app.state, "tracing_public_key", None))
                 events = workflow.astream({"question": question}, config, stream_mode="custom")
                 async for event in events:
                     if await request.is_disconnected():
