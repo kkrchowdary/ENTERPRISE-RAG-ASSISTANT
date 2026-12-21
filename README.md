@@ -14,9 +14,11 @@ Use Python 3.12, a local PostgreSQL server with
 [Ollama](https://ollama.com/download). Create a PostgreSQL database named `rag`
 and give the configured database user permission to create the `vector`
 extension and tables. Alternatively, an administrator can create the extension
-first. The application creates `rag_collection`, `rag_document`, and
-`rag_chunk_v2` tables on startup; document extraction metadata is stored in
-`rag_document`. This schema requires a fresh database; older schemas are not
+first. On each startup, including Uvicorn reloads, the application creates
+missing `rag_collection`, `rag_document`, `rag_chunk_v2`, and LangGraph
+checkpoint tables without replacing existing tables or their data. Document
+extraction metadata is stored in `rag_document`. The PostgreSQL database itself
+must already exist. This schema requires a fresh database; older schemas are not
 migrated or deleted automatically. Database
 failures prevent startup. If pgvector is unavailable, install it on the server.
 If the application user cannot enable it, an administrator must run

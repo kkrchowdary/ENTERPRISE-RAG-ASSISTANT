@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize the database and keep the chat checkpointer open while serving.
+    """Initialize database and chat checkpoint tables before serving requests.
 
     Args:
         app: FastAPI application whose lifespan is being managed.
