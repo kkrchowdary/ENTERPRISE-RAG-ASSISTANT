@@ -66,6 +66,9 @@ async def get_weather(city: str) -> str:
         return await call_weather("get_weather", {"city": city})
 
 
+get_weather.handle_tool_error = True
+
+
 @tool
 async def get_weather_forecast(city: str, days: int = 3) -> str:
     """Get a daily weather forecast for a city for 1 to 7 days.
@@ -77,3 +80,6 @@ async def get_weather_forecast(city: str, days: int = 3) -> str:
     with log_operation(logger, "tool.weather_forecast"):
         from app.chat.weather_client import call_weather
         return await call_weather("get_weather_forecast", {"city": city, "days": days})
+
+
+get_weather_forecast.handle_tool_error = True

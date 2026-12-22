@@ -14,6 +14,8 @@ class RAGState(TypedDict, total=False):
     question: str
     history: list[ChatMessage]
     tool_results: list[dict]
+    direct_answer: str
+    weather_error: str
     sources: list[Source]
     has_context: bool
     response: ChatResponse
