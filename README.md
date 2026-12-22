@@ -56,7 +56,14 @@ python -m app.rag.retriever_demo "What skills are mentioned?"
 The standalone demo uses vector search only and prints the text, metadata,
 query plan, and answer. PostgreSQL chooses whether to use the HNSW
 index; check the printed query plan.
+<<<<<<< Updated upstream
 No MCP server is configured, so the backend does not enable an MCP adapter.
+=======
+The weather tools call a local FastMCP server over HTTP at
+`http://127.0.0.1:8001/mcp`. Start the server separately before making weather
+requests. Document search and time remain local LangChain tools. Weather
+requests send city names or coordinates to Open-Meteo.
+>>>>>>> Stashed changes
 Document extraction runs locally using `pdfplumber`, `docx2txt`, `xlrd`,
 Python's text/CSV support, and Unstructured's local format-specific partitioners.
 It does not require the sunset `langchain-community` package.
@@ -105,6 +112,66 @@ chunks are rejected before indexing rather than silently truncated. Reduce
 all chunks in the collection per search. An HNSW index is created for pgvector;
 PostgreSQL decides whether to use it.
 
+<<<<<<< Updated upstream
+=======
+## Weather, caching, and LLM observability
+
+The FastMCP server exposes city-based current weather and daily forecasts, plus
+an hourly coordinate-based `get_forecast` tool. Weather GET requests retry
+transient failures up to three times. The local time tool accepts an optional
+IANA timezone such as `Asia/Kolkata`. Run the MCP server with
+`.\.venv\Scripts\python -m app.weather_mcp` from `backend`; HTTP MCP clients
+can connect to `http://127.0.0.1:8001/mcp`.
+
+Redis is optional. With Docker installed, start the local, non-persistent Redis
+8 instance using `docker compose up -d redis` from the repository root. It
+binds only to `127.0.0.1:6379`; check for existing services before starting it.
+Set `LLM_CACHE_ENABLED=true` and optionally `LLM_CACHE_TTL_SECONDS` in the
+backend `.env` to enable LangChain's exact Redis LLM cache. Cached prompts and
+responses may contain sensitive text. This cache is shared by clients of the
+configured Redis instance and is not an authorization boundary.
+**LangChain does not cache streamed calls:** the chat agent and streamed
+answer generation therefore do not use this cache. It applies to supported
+non-streaming model calls. The default expiry is 300 seconds.
+
+Set `CHAT_RATE_LIMIT_PER_MINUTE` to a positive number to enable a Redis-backed,
+per-peer limit on both chat endpoints. The default `0` disables it. Redis
+failures reject requests with HTTP 503; exceeding the limit returns HTTP 429.
+The limit uses the direct peer address, not `X-Forwarded-For`; behind a proxy,
+clients may share a limit. It is not a substitute for authentication.
+
+For local traces, start Langfuse Lite in a separate terminal, for example:
+
+```powershell
+$env:DO_NOT_TRACK="1"
+uvx langfuse-lite serve
+```
+
+Set `LANGFUSE_ENABLED=true` in the backend `.env`, then restart the backend.
+The integration only accepts a loopback HTTP endpoint and records prompts,
+retrieved content, tool results and responses. Lite stores traces locally in
+`.langfuse`; it has no authentication or access control and is for development,
+not production. Protect its port and files, especially on shared machines.
+Traces include available usage and latency data; token usage and cost depend
+on the model and configured pricing. Ollama does not provide an automatic
+monetary cost here. Langfuse Lite does not provide the full Langfuse dashboard.
+
+To evaluate existing answers, install `backend/requirements-eval.txt` in the
+backend environment. Create a JSONL file with one object per line containing
+`user_input`, `response`, `reference`, and `retrieved_contexts` (a nonempty
+array of strings). Use real, reviewed references and the actual retrieved
+contexts. From `backend`, run:
+
+```powershell
+.\.venv\Scripts\python -m app.evaluate path\to\evaluation.jsonl
+```
+
+The command reports mean Ragas faithfulness and context recall using the
+configured local Ollama model as judge. It does not generate answers or
+references. A model capable of following the evaluation prompts is required;
+judge errors fail the run. The dataset may contain sensitive content.
+
+>>>>>>> Stashed changes
 ## API
 
 API documentation is available at `http://localhost:8000/docs`.
@@ -162,6 +229,11 @@ retry button while the page remains open.
 `POST /chat` accepts a question and returns an answer and a list of sources.
 Sources include a document ID so uploads with the same filename remain
 distinguishable.
+Conversation and general-knowledge questions can receive a direct model response
+without tools or sources. Document and current-weather questions require the
+appropriate tool in the agent prompt. If the weather service is unavailable, the
+response says so and the agent can still use other tools in the same request.
+Direct model responses are not grounded in retrieved documents.
 
 `POST /indexes` creates the existing HNSW search index, and `DELETE /indexes`
 removes it without deleting documents. Both operations are unauthenticated;

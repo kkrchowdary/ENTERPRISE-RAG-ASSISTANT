@@ -88,7 +88,7 @@ class ReasoningFilter:
         return output
 
 
-async def rag_agent(state: RAGState) -> dict:
+async def rag_agent(state: RAGState) -> RAGState:
     """Run the tool-using agent and collect its context and sources.
 
     Args:
@@ -98,7 +98,7 @@ async def rag_agent(state: RAGState) -> dict:
         State updates with tool results, sources, and context availability.
 
     Raises:
-        RuntimeError: If a tool fails or the agent calls no tools.
+        RuntimeError: If a tool fails or the agent produces no visible answer.
     """
     with log_operation(logger, "agent"):
         writer = get_stream_writer()
@@ -110,6 +110,7 @@ async def rag_agent(state: RAGState) -> dict:
             ),
         )
         tool_messages: list[ToolMessage] = []
+        final_message: AIMessage | None = None
         messages: list[AnyMessage] = [
             HumanMessage(content=message["content"])
             if message["role"] == "user" else AIMessage(content=message["content"])
@@ -133,22 +134,37 @@ async def rag_agent(state: RAGState) -> dict:
             for node in update.values():
                 for message in node.get("messages", []):
                     if isinstance(message, AIMessage):
+                        final_message = message
                         for call in message.tool_calls:
                             name = call["name"] if call["name"] in KNOWN_TOOLS else "unknown"
                             logger.info("agent.tool_started", extra={"tool": name})
                             writer({"type": "tool_start", "tool": call["name"]})
                     elif isinstance(message, ToolMessage):
-                        if message.status == "error":
-                            name = message.name if message.name in KNOWN_TOOLS else "unknown"
-                            logger.error("agent.tool_failed", extra={"tool": name})
-                            raise RuntimeError(f"Tool failed: {message.name}")
                         name = message.name if message.name in KNOWN_TOOLS else "unknown"
-                        logger.info("agent.tool_completed", extra={"tool": name})
+                        if message.status == "error":
+                            logger.error("agent.tool_failed", extra={"tool": name})
+                            if message.name not in {"get_weather", "get_weather_forecast"}:
+                                raise RuntimeError(f"Tool failed: {message.name}")
+                        else:
+                            logger.info("agent.tool_completed", extra={"tool": name})
                         writer({"type": "tool_end", "tool": message.name})
                         tool_messages.append(message)
         if not tool_messages:
-            logger.error("agent.no_tool_called")
-            raise RuntimeError("The chat model did not call a tool")
+            answer = (
+                ReasoningFilter().feed(final_message.text, final=True)
+                if final_message is not None and not final_message.tool_calls else ""
+            )
+            if not answer.strip():
+                logger.error("agent.empty_answer")
+                raise RuntimeError("The chat model returned no visible answer")
+            writer({"type": "sources", "sources": []})
+            return {
+                "direct_answer": answer,
+                "weather_error": "",
+                "tool_results": [],
+                "sources": [],
+                "has_context": False,
+            }
         documents = [
             document
             for message in tool_messages if message.name == "search_documents"
@@ -174,18 +190,34 @@ async def rag_agent(state: RAGState) -> dict:
             "type": "sources",
             "sources": [source.model_dump(exclude_unset=True) for source in source_models],
         })
+        weather_errors = [
+            str(message.content) for message in tool_messages
+            if message.status == "error"
+        ]
+        successful_tools = [message for message in tool_messages if message.status != "error"]
         return {
+            "weather_error": "\n".join(dict.fromkeys(weather_errors)),
             "tool_results": [
-                {"tool": message.name, "content": message.content} for message in tool_messages
+                {"tool": message.name, "status": message.status, "content": message.content}
+                for message in tool_messages
             ],
             "sources": source_models,
             "has_context": bool(documents) or any(
+<<<<<<< Updated upstream
                 message.name in {"get_weather", "current_time"} for message in tool_messages
+=======
+                message.name in {"get_weather", "get_weather_forecast", "current_time"}
+                for message in successful_tools
+            ),
+            "direct_answer": (
+                "\n".join(dict.fromkeys(weather_errors))
+                if weather_errors and not successful_tools else ""
+>>>>>>> Stashed changes
             ),
         }
 
 
-async def generate_answer(state: RAGState) -> dict:
+async def generate_answer(state: RAGState) -> RAGState:
     """Stream an answer using the agent's tool results.
 
     Args:
@@ -199,10 +231,15 @@ async def generate_answer(state: RAGState) -> dict:
     """
     with log_operation(logger, "answer.generate"):
         writer = get_stream_writer()
+        if direct_answer := state.get("direct_answer"):
+            writer({"type": "token", "text": direct_answer})
+            return complete_turn(state, ChatResponse(answer=direct_answer, sources=[]))
+        weather_error = state.get("weather_error", "")
         if not state["has_context"]:
             logger.info("answer.no_context")
-            writer({"type": "token", "text": NO_CONTEXT})
-            return complete_turn(state, ChatResponse(answer=NO_CONTEXT, sources=[]))
+            answer = f"{weather_error}\n\n{NO_CONTEXT}" if weather_error else NO_CONTEXT
+            writer({"type": "token", "text": answer})
+            return complete_turn(state, ChatResponse(answer=answer, sources=[]))
         prompt = ANSWER_PROMPT.format_messages(
             current_datetime=datetime.now().astimezone().isoformat(),
             question=state["question"],
@@ -211,6 +248,8 @@ async def generate_answer(state: RAGState) -> dict:
         )
         reasoning_filter = ReasoningFilter()
         parts = []
+        if weather_error:
+            writer({"type": "token", "text": f"{weather_error}\n\n"})
         async for chunk in get_chat_model().astream(prompt):
             reasoning = chunk.additional_kwargs.get("reasoning_content")
             if isinstance(reasoning, str) and reasoning:
@@ -227,10 +266,14 @@ async def generate_answer(state: RAGState) -> dict:
         if not answer.strip():
             logger.error("answer.empty")
             raise RuntimeError("The chat model returned no answer")
+        if weather_error:
+            answer = f"{weather_error}\n\n{answer}"
         return complete_turn(state, ChatResponse(answer=answer, sources=state["sources"]))
 
 
 def complete_turn(state: RAGState, response: ChatResponse) -> RAGState:
+    if "question" not in state:
+        raise ValueError("Chat state is missing the question")
     history: list[ChatMessage] = [
         *state.get("history", []),
         {"role": "user", "content": state["question"]},

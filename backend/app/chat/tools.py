@@ -54,6 +54,7 @@ async def get_weather(city: str) -> str:
         ValueError: If the city is invalid or no location is found.
     """
     with log_operation(logger, "tool.weather"):
+<<<<<<< Updated upstream
         city = city.strip()
         if not city or len(city) > 100:
             raise ValueError("City must contain 1 to 100 characters")
@@ -85,3 +86,26 @@ async def get_weather(city: str) -> str:
             "current": forecast["current"],
             "units": forecast["current_units"],
         })
+=======
+        from app.chat.weather_client import call_weather
+        return await call_weather("get_weather", {"city": city})
+
+
+get_weather.handle_tool_error = True
+
+
+@tool
+async def get_weather_forecast(city: str, days: int = 3) -> str:
+    """Get a daily weather forecast for a city for 1 to 7 days.
+
+    Args:
+        city: City name, containing 1 to 100 characters after trimming.
+        days: Number of forecast days, including today, from 1 to 7.
+    """
+    with log_operation(logger, "tool.weather_forecast"):
+        from app.chat.weather_client import call_weather
+        return await call_weather("get_weather_forecast", {"city": city, "days": days})
+
+
+get_weather_forecast.handle_tool_error = True
+>>>>>>> Stashed changes
