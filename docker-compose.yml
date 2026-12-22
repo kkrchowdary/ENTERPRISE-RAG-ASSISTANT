@@ -10,6 +10,7 @@ services:
       RERANKER_MODEL: ${RERANKER_MODEL:-cross-encoder/ms-marco-MiniLM-L6-v2}
       COLLECTION_NAME: ${COLLECTION_NAME:-rag_minilm_v1}
       DOCUMENTS_DIR: /app/data/documents
+      WEATHER_MCP_URL: http://weather-mcp:8001/mcp
       REDIS_URL: redis://redis:6379/0
       CHAT_RATE_LIMIT_PER_MINUTE: ${CHAT_RATE_LIMIT_PER_MINUTE:-0}
       LLM_CACHE_ENABLED: ${LLM_CACHE_ENABLED:-false}
@@ -26,6 +27,13 @@ services:
       timeout: 5s
       retries: 6
       start_period: 120s
+
+  weather-mcp:
+    build:
+      context: ./backend
+    environment:
+      WEATHER_MCP_HOST: 0.0.0.0
+    command: ["python", "-m", "app.weather_mcp"]
 
   frontend:
     build:

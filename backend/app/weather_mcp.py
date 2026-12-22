@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+import os
 import re
 from typing import Any
 
@@ -114,4 +115,11 @@ async def get_forecast(
 
 
 if __name__ == "__main__":
-    mcp.run(transport="http", host="127.0.0.1", port=8001, path="/mcp")
+    mcp.run(
+        transport="http",
+        host=os.getenv("WEATHER_MCP_HOST", "127.0.0.1"),
+        port=8001,
+        path="/mcp",
+        host_origin_protection=True,
+        allowed_hosts=["weather-mcp"],
+    )

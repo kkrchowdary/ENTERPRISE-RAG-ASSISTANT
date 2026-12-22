@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     documents_dir: Path = Path(os.getenv("DOCUMENTS_DIR"))
     collection_name: str = os.getenv("COLLECTION_NAME")
     reranker_model: str = os.getenv("RERANKER_MODEL")
+    weather_mcp_url: str = "http://127.0.0.1:8001/mcp"
     redis_url: str = "redis://127.0.0.1:6379/0"
     chat_rate_limit_per_minute: int = Field(default=0, ge=0)
     llm_cache_enabled: bool = False
