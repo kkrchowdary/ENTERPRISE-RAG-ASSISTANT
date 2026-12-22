@@ -13,5 +13,5 @@ def get_chat_model() -> ChatOllama:
         model=settings.ollama_chat_model,
         base_url=settings.ollama_base_url,
         temperature=0,
-        reasoning=True,
+        reasoning=False,
     )

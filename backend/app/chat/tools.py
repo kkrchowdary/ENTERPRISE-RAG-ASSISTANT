@@ -1,8 +1,8 @@
 import json
 import logging
 from datetime import datetime
+from app.chat.weather_client import call_weather
 
-import httpx
 from langchain_core.documents import Document
 from langchain_core.tools import tool
 
@@ -42,46 +42,10 @@ async def current_time() -> str:
 
 @tool
 async def get_weather(city: str) -> str:
-    """Get current temperature and wind for a city using Open-Meteo.
+    """Get current temperature and wind for a city using the weather MCP server.
 
     Args:
         city: City name, containing 1 to 100 characters after trimming.
-
-    Returns:
-        JSON containing the matched location, current weather, and units.
-
-    Raises:
-        ValueError: If the city is invalid or no location is found.
     """
     with log_operation(logger, "tool.weather"):
-        city = city.strip()
-        if not city or len(city) > 100:
-            raise ValueError("City must contain 1 to 100 characters")
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(
-                "https://geocoding-api.open-meteo.com/v1/search",
-                params={"name": city, "count": 1},
-            )
-            response.raise_for_status()
-            locations = response.json().get("results", [])
-            if not locations:
-                raise ValueError(f"No location found for {city}")
-            location = locations[0]
-            response = await client.get(
-                "https://api.open-meteo.com/v1/forecast",
-                params={
-                    "latitude": location["latitude"],
-                    "longitude": location["longitude"],
-                    "current": "temperature_2m,wind_speed_10m",
-                    "timezone": "auto",
-                },
-            )
-            response.raise_for_status()
-            forecast = response.json()
-        return json.dumps({
-            "location": location["name"],
-            "country": location.get("country"),
-            "timezone": forecast["timezone"],
-            "current": forecast["current"],
-            "units": forecast["current_units"],
-        })
+        return await call_weather("get_weather", {"city": city})

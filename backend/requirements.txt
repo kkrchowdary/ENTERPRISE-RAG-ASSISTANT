@@ -32,3 +32,7 @@ pytest
 pytest-asyncio>=0.24
 httpx
 xlwt
+fastmcp >= 4
+langfuse >=5
+redis >= 5
+ragas >= 0.4
