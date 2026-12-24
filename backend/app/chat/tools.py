@@ -1,11 +1,11 @@
 import json
 import logging
 from datetime import datetime
-from app.chat.weather_client import call_weather
 
 from langchain_core.documents import Document
 from langchain_core.tools import tool
 
+from app.chat.weather_client import call_weather
 from app.core.logging import log_operation
 from app.rag.retriever import search
 
@@ -46,6 +46,30 @@ async def get_weather(city: str) -> str:
 
     Args:
         city: City name, containing 1 to 100 characters after trimming.
+
+    Returns:
+        JSON containing the matched location, current weather, and units.
+
+    Raises:
+        WeatherServiceError: If the request is invalid or the service fails.
     """
     with log_operation(logger, "tool.weather"):
         return await call_weather("get_weather", {"city": city})
+
+
+get_weather.handle_tool_error = True
+
+
+@tool
+async def get_weather_forecast(city: str, days: int = 3) -> str:
+    """Get a daily weather forecast for a city for 1 to 7 days.
+
+    Args:
+        city: City name, containing 1 to 100 characters after trimming.
+        days: Number of forecast days, including today, from 1 to 7.
+    """
+    with log_operation(logger, "tool.weather_forecast"):
+        return await call_weather("get_weather_forecast", {"city": city, "days": days})
+
+
+get_weather_forecast.handle_tool_error = True

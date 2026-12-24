@@ -56,7 +56,10 @@ python -m app.rag.retriever_demo "What skills are mentioned?"
 The standalone demo uses vector search only and prints the text, metadata,
 query plan, and answer. PostgreSQL chooses whether to use the HNSW
 index; check the printed query plan.
-No MCP server is configured, so the backend does not enable an MCP adapter.
+The weather tools call a local FastMCP server over HTTP at
+`http://127.0.0.1:8001/mcp`. Start the server separately before making weather
+requests. Document search and time remain local LangChain tools. Weather
+requests send city names or coordinates to Open-Meteo.
 Document extraction runs locally using `pdfplumber`, `docx2txt`, `xlrd`,
 Python's text/CSV support, and Unstructured's local format-specific partitioners.
 It does not require the sunset `langchain-community` package.
@@ -104,6 +107,14 @@ chunks are rejected before indexing rather than silently truncated. Reduce
 `chunk_overlap` is smaller, and re-upload the document. BM25 reads and scores
 all chunks in the collection per search. An HNSW index is created for pgvector;
 PostgreSQL decides whether to use it.
+
+## Weather MCP server
+
+The FastMCP server exposes city-based current weather and daily forecasts, plus
+an hourly coordinate-based `get_forecast` tool. Weather GET requests retry
+transient failures up to three times. Run the MCP server from `backend` with
+the virtual environment active, using `python -m app.weather_mcp`. HTTP MCP
+clients can connect to `http://127.0.0.1:8001/mcp`.
 
 ## API
 
@@ -162,6 +173,11 @@ retry button while the page remains open.
 `POST /chat` accepts a question and returns an answer and a list of sources.
 Sources include a document ID so uploads with the same filename remain
 distinguishable.
+Conversation and general-knowledge questions can receive a direct model response
+without tools or sources. Document and current-weather questions require the
+appropriate tool in the agent prompt. If the weather service is unavailable, the
+response says so and the agent can still use other tools in the same request.
+Direct model responses are not grounded in retrieved documents.
 
 `POST /indexes` creates the existing HNSW search index, and `DELETE /indexes`
 removes it without deleting documents. Both operations are unauthenticated;
