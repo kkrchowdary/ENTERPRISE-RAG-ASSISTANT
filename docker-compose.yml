@@ -3,7 +3,8 @@ services:
     build:
       context: ./backend
     environment:
-      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://postgres@postgres:5432/rag}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting PostgreSQL}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-qwen3:4b}
       GROK_CHAT_MODEL: ${GROK_CHAT_MODEL:-}
@@ -22,6 +23,8 @@ services:
       - uploaded_documents:/app/data/documents
       - huggingface_cache:/app/.cache/huggingface
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -47,10 +50,24 @@ services:
       backend:
         condition: service_healthy
 
+  postgres:
+    image: pgvector/pgvector:pg19
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting PostgreSQL}
+      POSTGRES_DB: rag
+    volumes:
+      - postgres19_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d rag"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
   redis:
     image: redis:8-alpine
     ports:
-      - "127.0.0.1:6379:6379"
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -59,5 +76,6 @@ services:
       retries: 6
 
 volumes:
+  postgres19_data:
   uploaded_documents:
   huggingface_cache:
