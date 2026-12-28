@@ -1,10 +1,13 @@
 """Call the configured weather-only MCP server over HTTP."""
 
 import json
+# import sys
 from contextlib import AsyncExitStack
+# from pathlib import Path
 from typing import Any
 
 from fastmcp import Client
+# from fastmcp.client.transports import StdioTransport, ClientTransport
 from fastmcp.exceptions import ToolError
 from httpx2 import RequestError
 from langchain_core.tools import ToolException
@@ -19,6 +22,12 @@ class WeatherServiceError(ToolException):
 
 async def call_weather(name: str, arguments: dict[str, Any]) -> str:
     """Call the weather server and return its JSON result."""
+    # transport = StdioTransport(
+    #     command=sys.executable,
+    #     args=["-m", "app.weather_mcp"],
+    #     cwd=str(Path(__file__).resolve().parents[2]),
+    # )
+    # async with Client(transport) as client:
     async with AsyncExitStack() as stack:
         try:
             client = await stack.enter_async_context(Client(get_settings().weather_mcp_url))

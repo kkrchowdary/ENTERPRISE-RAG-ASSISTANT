@@ -271,9 +271,22 @@ async def store_documents(
                     text("SELECT pg_advisory_xact_lock(:key)").bindparams(key=document_lock)
                 )
                 extension = Path(filename).suffix.lower()
-                storage_path = await asyncio.to_thread(
+                save_task = asyncio.create_task(asyncio.to_thread(
                     save_original, settings.documents_dir, document_id, extension, content
-                )
+                ))
+                # The worker must finish before cancellation can safely reconcile its file.
+                try:
+                    storage_path = await asyncio.shield(save_task)
+                except asyncio.CancelledError:
+                    while True:
+                        try:
+                            storage_path = await asyncio.shield(save_task)
+                            break
+                        except asyncio.CancelledError:
+                            if save_task.cancelled():
+                                raise RuntimeError("Original upload write was interrupted")
+                            continue
+                    raise
                 document = StoredDocument(
                     id=document_id, collection_name=settings.collection_name, name=filename,
                     extension=extension, storage_path=storage_path, page_count=page_count,
@@ -288,7 +301,7 @@ async def store_documents(
                     chunks=chunks,
                 )
                 session.add(document)
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             if storage_path is not None:
                 try:
                     await asyncio.wait_for(

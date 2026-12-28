@@ -21,7 +21,7 @@ class TextLoader:
 
     def load(self) -> list[Document]:
         """Read the file into one document with source metadata."""
-        return [Document(page_content=Path(self.file_path).read_text(),
+        return [Document(page_content=Path(self.file_path).read_text(encoding="utf-8-sig"),
                         metadata={"source": self.file_path})]
 
 
@@ -36,7 +36,7 @@ class CSVLoader:
 
     def load(self) -> list[Document]:
         """Return one document per CSV row with source and row metadata."""
-        with open(self.file_path, newline="") as file:
+        with open(self.file_path, encoding="utf-8-sig", newline="") as file:
             documents = []
             for index, row in enumerate(csv.DictReader(file)):
                 fields = []

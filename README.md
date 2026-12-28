@@ -9,9 +9,9 @@ numbers (zero-based).
 
 ## Docker
 
-The Compose setup builds the backend and frontend and starts Redis. It does not
-provision PostgreSQL/pgvector or Ollama. The backend creates tables and writes
-to your existing database. Chat uses the configured Grok API.
+The Compose setup builds the backend, frontend, and weather MCP server, and
+starts Redis. It does not provision PostgreSQL/pgvector or Ollama. The backend
+creates tables and writes to your existing database. Chat uses the configured Grok API.
 
 On Docker Desktop, use `host.docker.internal` instead of `localhost` in the
 database URL. PostgreSQL, and Ollama when used by the demo or evaluation, must
@@ -43,6 +43,11 @@ Open `http://127.0.0.1:8080`. Nginx serves the frontend and proxies `/api/`
 to the backend, including streaming responses. The backend is not published
 directly. The app has no authentication; this setup binds the frontend to
 localhost and is not a production security boundary.
+
+Compose connects the backend to the separate `weather-mcp` service at
+`http://weather-mcp:8001/mcp`. The weather port is not published to the host;
+the service has no authentication and is intended for a trusted Docker network.
+The backend does not depend on the weather service starting successfully.
 
 New uploaded originals and downloaded Hugging Face models use Docker named
 volumes. Existing host-side originals remain where they are; database paths to
@@ -137,12 +142,14 @@ python -m app.rag.retriever_demo "What skills are mentioned?"
 The standalone demo uses vector search only and prints the text, metadata,
 query plan, and answer. PostgreSQL chooses whether to use the HNSW
 index; check the printed query plan.
-The weather tools call a local FastMCP server over HTTP at
-`http://127.0.0.1:8001/mcp`. Start the server separately before making weather
-requests. Document search and time remain local LangChain tools. Weather
+Outside Compose, the weather tools call a local FastMCP server over HTTP at
+`http://127.0.0.1:8001/mcp` by default. Start the server separately before making
+weather requests. `WEATHER_MCP_URL` selects another endpoint; Compose sets its
+own service address. Document search and time remain local LangChain tools. Weather
 requests send city names or coordinates to Open-Meteo.
 Document extraction runs locally using `pdfplumber`, `docx2txt`, `xlrd`,
 Python's text/CSV support, and Unstructured's local format-specific partitioners.
+Text and CSV files must use UTF-8 encoding.
 It does not require the sunset `langchain-community` package.
 Recursive folder loading uses LangChain's `BaseLoader` interface and local
 file traversal; LangChain's `DirectoryLoader` is in the sunset community package.

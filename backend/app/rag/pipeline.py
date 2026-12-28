@@ -42,7 +42,10 @@ def load_source(filename: str, content: bytes) -> tuple[list[Document], int | No
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / f"upload{suffix}"
         path.write_bytes(content)
-        documents = loader.load_file(str(path))
+        try:
+            documents = loader.load_file(str(path))
+        except UnicodeDecodeError as exc:
+            raise InvalidDocumentError("Text files must use UTF-8 encoding") from exc
     for document in documents:
         document.metadata["source"] = filename
     page_count = len(documents) if suffix == ".pdf" else None

@@ -192,6 +192,13 @@ export async function streamChat(
     buffer += decoder.decode();
     if (buffer.trim()) dispatch(buffer);
     if (!completed) throw new Error("The chat stream ended before the answer completed.");
+  } catch (error) {
+    try {
+      await reader.cancel();
+    } catch (cancelError) {
+      throw new AggregateError([error, cancelError], "Chat stream failed and could not be cancelled.");
+    }
+    throw error;
   } finally {
     reader.releaseLock();
   }
