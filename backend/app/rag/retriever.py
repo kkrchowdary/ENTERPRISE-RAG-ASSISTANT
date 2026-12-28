@@ -75,7 +75,7 @@ def fuse(semantic: list[Candidate], lexical: list[Candidate]) -> list[Document]:
         for position, (identifier, document) in enumerate(ranking, start=1):
             scores[identifier] += 1 / (60 + position)
             documents[identifier] = document
-    return [documents[key] for key in sorted(scores, key=lambda key: -scores[key])[:20]]
+    return [documents[key] for key in sorted(scores, key=lambda key: -scores[key])[:10]]
 
 
 def as_candidate(identifier: UUID, content: str, metadata: dict, document_id: UUID) -> Candidate:

@@ -208,7 +208,11 @@ async def rag_agent(state: RAGState) -> RAGState:
             ),
             "direct_answer": (
                 "\n".join(dict.fromkeys(weather_errors))
-                if weather_errors and not successful_tools else ""
+                if weather_errors and not successful_tools
+                else ReasoningFilter().feed(final_message.text, final=True).strip()
+                if (documents or successful_tools)
+                and final_message is not None and not final_message.tool_calls
+                else ""
             ),
         }
 
@@ -229,7 +233,9 @@ async def generate_answer(state: RAGState) -> RAGState:
         writer = get_stream_writer()
         if direct_answer := state.get("direct_answer"):
             writer({"type": "token", "text": direct_answer})
-            return complete_turn(state, ChatResponse(answer=direct_answer, sources=[]))
+            return complete_turn(
+                state, ChatResponse(answer=direct_answer, sources=state.get("sources", []))
+            )
         weather_error = state.get("weather_error", "")
         if not state["has_context"]:
             logger.info("answer.no_context")

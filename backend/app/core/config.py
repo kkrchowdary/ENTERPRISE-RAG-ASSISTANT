@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     documents_dir: Path = Path(os.getenv("DOCUMENTS_DIR"))
     collection_name: str = os.getenv("COLLECTION_NAME")
     reranker_model: str = os.getenv("RERANKER_MODEL")
+    grok_chat_model: str = os.getenv("GROK_CHAT_MODEL")
+    grok_chat_base_url : str = os.getenv("GROK_BASE_URL")
+    grok_chat_api_key: str = os.getenv("GROK_CHAT_API_KEY")
 
 
 @lru_cache
