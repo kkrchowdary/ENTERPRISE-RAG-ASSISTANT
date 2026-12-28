@@ -11,11 +11,12 @@ numbers (zero-based).
 
 The Compose setup builds the backend and frontend and starts Redis. It does not
 provision PostgreSQL/pgvector or Ollama. The backend creates tables and writes
-to your existing database. Install Docker Desktop and pull the Ollama model first.
+to your existing database. Chat uses the configured Grok API.
 
 On Docker Desktop, use `host.docker.internal` instead of `localhost` in the
-database URL. PostgreSQL and Ollama must accept connections from the Docker
-network; configure their listening interfaces and firewall rules accordingly.
+database URL. PostgreSQL, and Ollama when used by the demo or evaluation, must
+accept connections from the Docker network; configure their listening interfaces
+and firewall rules accordingly.
 Restrict access to trusted clients. On Linux, configure an equivalent reachable
 host address. The database must already exist and permit schema creation as
 described below.
@@ -26,14 +27,15 @@ and start the services:
 ```powershell
 # Example format: postgresql+asyncpg://USER:PASSWORD@host.docker.internal:5432/rag
 $env:DATABASE_URL = Read-Host "Database URL"
+# Set GROK_CHAT_MODEL, GROK_BASE_URL, and GROK_CHAT_API_KEY in the environment.
 docker compose up --build -d
 docker compose logs -f backend
 ```
 
 URL-encode special characters in credentials. Do not commit credentials.
-Set `OLLAMA_BASE_URL` if the default
-`http://host.docker.internal:11434` is not reachable, and set
-`OLLAMA_CHAT_MODEL` if needed. Other model and Redis options can be set using
+Set `GROK_CHAT_MODEL`, `GROK_BASE_URL`, and `GROK_CHAT_API_KEY` in the
+environment before starting Compose. Keep the API key private. Ollama remains
+available for the standalone demo and evaluation. Other model and Redis options can be set using
 the names in `backend/.env.example`; Compose does not read that file
 automatically. Langfuse Lite tracing is disabled in this container setup.
 
@@ -110,20 +112,19 @@ the database URL, and start the API:
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
 Copy-Item .env.example .env
-# Edit .env and set DATABASE_URL to your local PostgreSQL credentials.
+# Edit .env and set DATABASE_URL and the three GROK_* settings.
 ollama pull qwen3:4b
 .\.venv\Scripts\python -m uvicorn app.main:app --reload
 ```
 
-Ollama and PostgreSQL must be running. The first upload downloads the embedding
+PostgreSQL must be running, and chat requires the configured Grok API.
+Ollama is used by the standalone demo and evaluation. The first upload downloads the embedding
 model and the first search downloads the reranker from Hugging Face. Defaults:
 [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2),
 a small English model producing 384-dimensional vectors;
 [`cross-encoder/ms-marco-MiniLM-L6-v2`](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2)
-for reranking; and [`qwen3:4b`](https://ollama.com/library/qwen3:4b), a 2.5 GB
-quantized chat model. Qwen thinking is disabled to reduce latency, which may
-reduce answer quality on complex questions. Speed and quality depend on
-the hardware and documents.
+for reranking. Chat uses the configured Grok model; the standalone demo and
+evaluation use the configured Ollama model.
 
 To inspect retrieval and a generated answer, first index documents using
 `python -m app.rag.vector_store`, then run from `backend`:
@@ -177,8 +178,7 @@ sampling; `top_p` is not a retrieval setting.
 Set `RERANKER_MODEL` to another compatible Hugging Face cross-encoder if
 needed. The model must be cached locally or downloadable on first use; a
 download or inference failure fails the search instead of silently skipping
-reranking. Ollama generation uses `temperature=0`; this application does not
-set generation `top_k` or `top_p`, so Ollama/model defaults apply.
+reranking. Chat generation uses the configured Grok model.
 
 The chunk configuration uses 200 tokenizer tokens with 40 tokens of overlap;
 MiniLM accepts 256 tokens including special tokens. Uploads with oversized
@@ -346,7 +346,7 @@ finishes. Its lock and checkpoints share that connection, so losing it prevents
 further checkpoint writes. Each backend process permits up to 15 concurrent
 checkpoint connections.
 
-`GET /health` checks that the API is running, not that Ollama is available.
+`GET /health` checks that the API is running, not that the Grok API is available.
 The weather tool sends the requested city to
 [Open-Meteo](https://open-meteo.com/en/terms) and requires internet access.
 Check its usage terms before commercial use. The time tool uses the server's
@@ -366,11 +366,9 @@ curl.exe -N -H "Content-Type: application/json" -d '{"question":"What time is it
 
 The agent selects the tools needed for each question rather than always
 searching documents and checking the time. A separate model call then streams
-the final answer, which adds latency compared with one model call. Thinking is
-disabled by default, so reasoning events are not expected; clients still accept
-them if a model emits them. Reasoning can contain sensitive document content or
-unverified statements. Only enable access for trusted users.
-Qwen3 4B supports Ollama streaming and tool calling.
+the final answer, which adds latency compared with one model call. Reasoning
+events depend on the configured model. Reasoning can contain sensitive document
+content or unverified statements. Only enable access for trusted users.
 
 Uploaded originals are retained under generated UUID filenames in
 `backend/data/documents` by default; `DOCUMENTS_DIR` overrides this location.

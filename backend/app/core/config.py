@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     langfuse_base_url: str = "http://127.0.0.1:3000"
     langfuse_public_key: str = "pk-lf-local"
     langfuse_secret_key: str = "sk-lf-local"
+    grok_chat_model: str | None = None
+    grok_base_url: str | None = None
+    grok_chat_api_key: str | None = None
 
 
 @lru_cache

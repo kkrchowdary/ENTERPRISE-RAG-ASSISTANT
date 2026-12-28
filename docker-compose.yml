@@ -6,6 +6,9 @@ services:
       DATABASE_URL: ${DATABASE_URL:-}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-qwen3:4b}
+      GROK_CHAT_MODEL: ${GROK_CHAT_MODEL:-}
+      GROK_BASE_URL: ${GROK_BASE_URL:-}
+      GROK_CHAT_API_KEY: ${GROK_CHAT_API_KEY:-}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
       RERANKER_MODEL: ${RERANKER_MODEL:-cross-encoder/ms-marco-MiniLM-L6-v2}
       COLLECTION_NAME: ${COLLECTION_NAME:-rag_minilm_v1}
