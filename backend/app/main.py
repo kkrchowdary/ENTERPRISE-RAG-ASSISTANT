@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI
+from langchain_core.tracers.langchain import wait_for_all_tracers
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from redis.asyncio import Redis
 from sqlalchemy.engine import make_url
@@ -57,6 +58,8 @@ async def lifespan(app: FastAPI):
     finally:
         with log_operation(logger, "application.shutdown"):
             try:
+                # Sends pending LangSmith runs; no-op when LANGSMITH_TRACING is off.
+                wait_for_all_tracers()
                 if tracing_client is not None:
                     tracing_client.flush()
             finally:

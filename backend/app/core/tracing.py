@@ -7,6 +7,9 @@ from langchain_core.runnables.config import merge_configs
 
 from app.core.config import Settings
 
+# "langfuse" is the Docker Compose service name for the local Langfuse Lite container.
+LOCAL_LANGFUSE_HOSTS = {"localhost", "127.0.0.1", "::1", "langfuse"}
+
 
 def create_tracing_client(settings: Settings) -> Langfuse | None:
     if not settings.langfuse_enabled:
@@ -14,7 +17,7 @@ def create_tracing_client(settings: Settings) -> Langfuse | None:
     url = urlsplit(settings.langfuse_base_url)
     if (
         url.scheme != "http"
-        or url.hostname not in {"localhost", "127.0.0.1", "::1"}
+        or url.hostname not in LOCAL_LANGFUSE_HOSTS
         or url.username is not None
         or url.password is not None
         or url.path not in {"", "/"}

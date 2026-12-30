@@ -19,6 +19,14 @@ services:
       CHAT_RATE_LIMIT_PER_MINUTE: ${CHAT_RATE_LIMIT_PER_MINUTE:-0}
       LLM_CACHE_ENABLED: ${LLM_CACHE_ENABLED:-false}
       LLM_CACHE_TTL_SECONDS: ${LLM_CACHE_TTL_SECONDS:-300}
+      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+      LANGFUSE_BASE_URL: http://langfuse:3000
+      LANGFUSE_PUBLIC_KEY: pk-lf-local
+      LANGFUSE_SECRET_KEY: sk-lf-local
+      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
+      LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-enterprise-rag-assistant}
     volumes:
       - uploaded_documents:/app/data/documents
       - huggingface_cache:/app/.cache/huggingface
@@ -40,6 +48,19 @@ services:
     environment:
       WEATHER_MCP_HOST: 0.0.0.0
     command: ["python", "-m", "app.weather_mcp"]
+
+  # Local Langfuse Lite trace viewer. Start with: docker compose --profile tracing up -d
+  langfuse:
+    image: python:3.12-slim
+    profiles: ["tracing"]
+    working_dir: /data
+    environment:
+      DO_NOT_TRACK: "1"
+    command: ["sh", "-c", "pip install --no-cache-dir langfuse-lite==0.1.2 && exec langfuse-lite serve --host 0.0.0.0 --port 3000"]
+    ports:
+      - "127.0.0.1:${LANGFUSE_HOST_PORT:-3000}:3000"
+    volumes:
+      - langfuse_data:/data
 
   frontend:
     build:
@@ -79,3 +100,4 @@ volumes:
   postgres19_data:
   uploaded_documents:
   huggingface_cache:
+  langfuse_data:
